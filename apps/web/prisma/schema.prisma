@@ -100,6 +100,24 @@ enum KpiTrafficLight {
   GREEN
 }
 
+enum OkrPeriodType {
+  QUARTERLY
+  ANNUAL
+}
+
+enum ObjectiveStatus {
+  DRAFT
+  ACTIVE
+  COMPLETED
+  ARCHIVED
+}
+
+enum OkrConfidence {
+  LOW
+  MEDIUM
+  HIGH
+}
+
 model Organization {
   id          String       @id @default(cuid())
   name        String
@@ -117,6 +135,8 @@ model Organization {
   kpiCategories KpiCategory[]
   kpis        Kpi[]
   tasks       Task[]
+  okrPeriods  OkrPeriod[]
+  objectives  Objective[]
 }
 
 model Department {
@@ -137,6 +157,7 @@ model Department {
   headUserId  String?
   headUser    User?         @relation("DepartmentHead", fields: [headUserId], references: [id])
   kpis        Kpi[]
+  objectives  Objective[]
 }
 
 model User {
@@ -175,6 +196,9 @@ model User {
   approvals     KpiAssignment[] @relation("KpiAssignmentApprover")
   leadingDepartments Department[] @relation("DepartmentHead")
   kpiCheckIns   KpiCheckIn[]
+  ownedObjectives Objective[] @relation("ObjectiveOwner")
+  approvedObjectives Objective[] @relation("ObjectiveApprover")
+  keyResultCheckIns OkrCheckIn[]
 }
 
 model UserRole {
@@ -281,6 +305,8 @@ model Task {
   timeLogs       TimeLog[]
   outgoingDependencies TaskDependency[] @relation("TaskDependencyTask")
   incomingDependencies TaskDependency[] @relation("TaskDependencyDependsOn")
+  keyResultId    String?
+  keyResult      KeyResult?        @relation(fields: [keyResultId], references: [id])
 }
 
 model TaskDependency {
@@ -357,6 +383,7 @@ model Kpi {
   parentKpi         Kpi?                @relation("KpiHierarchy", fields: [parentKpiId], references: [id])
   childKpis         Kpi[]               @relation("KpiHierarchy")
   assignments       KpiAssignment[]
+  linkedKeyResults  KeyResult[]
 }
 
 model KpiAssignment {
@@ -392,4 +419,75 @@ model KpiCheckIn {
   createdAt      DateTime             @default(now())
   assignment     KpiAssignment        @relation(fields: [assignmentId], references: [id], onDelete: Cascade)
   user           User                 @relation(fields: [userId], references: [id], onDelete: Cascade)
+}
+
+model OkrPeriod {
+  id          String         @id @default(cuid())
+  orgId       String
+  name        String
+  type        OkrPeriodType
+  startDate   DateTime
+  endDate     DateTime
+  createdAt   DateTime       @default(now())
+  updatedAt   DateTime       @updatedAt
+  organization Organization  @relation(fields: [orgId], references: [id], onDelete: Cascade)
+  objectives  Objective[]
+}
+
+model Objective {
+  id            String          @id @default(cuid())
+  orgId         String
+  periodId      String
+  parentId      String?
+  ownerId       String
+  approverId    String?
+  departmentId  String?
+  title         String
+  description   String?
+  status        ObjectiveStatus @default(DRAFT)
+  progress      Float           @default(0)
+  health        KpiTrafficLight @default(YELLOW)
+  createdAt     DateTime        @default(now())
+  updatedAt     DateTime        @updatedAt
+  organization  Organization    @relation(fields: [orgId], references: [id], onDelete: Cascade)
+  period        OkrPeriod       @relation(fields: [periodId], references: [id], onDelete: Cascade)
+  parent        Objective?      @relation("ObjectiveHierarchy", fields: [parentId], references: [id])
+  children      Objective[]     @relation("ObjectiveHierarchy")
+  owner         User            @relation("ObjectiveOwner", fields: [ownerId], references: [id], onDelete: Cascade)
+  approver      User?           @relation("ObjectiveApprover", fields: [approverId], references: [id])
+  department    Department?     @relation(fields: [departmentId], references: [id])
+  keyResults    KeyResult[]
+}
+
+model KeyResult {
+  id             String         @id @default(cuid())
+  objectiveId    String
+  title          String
+  description    String?
+  targetValue    Float
+  currentValue   Float          @default(0)
+  unit           String?
+  progress       Float          @default(0)
+  health         KpiTrafficLight @default(YELLOW)
+  linkedKpiId    String?
+  createdAt      DateTime       @default(now())
+  updatedAt      DateTime       @updatedAt
+  objective      Objective      @relation(fields: [objectiveId], references: [id], onDelete: Cascade)
+  linkedKpi      Kpi?           @relation(fields: [linkedKpiId], references: [id])
+  checkIns       OkrCheckIn[]
+  tasks          Task[]
+}
+
+model OkrCheckIn {
+  id             String         @id @default(cuid())
+  keyResultId    String
+  userId         String
+  value          Float
+  progress       Float
+  confidence     OkrConfidence  @default(MEDIUM)
+  note           String?
+  health         KpiTrafficLight
+  createdAt      DateTime       @default(now())
+  keyResult      KeyResult      @relation(fields: [keyResultId], references: [id], onDelete: Cascade)
+  user           User           @relation(fields: [userId], references: [id], onDelete: Cascade)
 }

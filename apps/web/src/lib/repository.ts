@@ -70,6 +70,57 @@ type KpiOverview = {
   users: User[];
 };
 
+type OkrOverview = {
+  currentUser: User;
+  periods: {
+    id: string;
+    name: string;
+    type: string;
+    startDate: string;
+    endDate: string;
+  }[];
+  objectives: {
+    id: string;
+    title: string;
+    description: string;
+    status: string;
+    progress: number;
+    health: "RED" | "YELLOW" | "GREEN";
+    owner: User;
+    approver: User | null;
+    parentId: string | null;
+    periodName: string;
+    departmentName: string;
+    keyResults: {
+      id: string;
+      title: string;
+      description: string;
+      targetValue: number;
+      currentValue: number;
+      unit: string;
+      progress: number;
+      health: "RED" | "YELLOW" | "GREEN";
+      linkedKpiId: string | null;
+      linkedKpiName: string | null;
+      checkIns: {
+        id: string;
+        value: number;
+        progress: number;
+        confidence: string;
+        note: string;
+        health: string;
+        createdAt: string;
+        userId: string;
+      }[];
+      linkedTasks: {
+        id: string;
+        title: string;
+      }[];
+    }[];
+  }[];
+  users: User[];
+};
+
 function mapRole(position?: string | null, level?: string | null) {
   return [position, level].filter(Boolean).join(" · ") || "Employee";
 }
@@ -636,6 +687,196 @@ export async function addTaskDependency(input: {
 
 export async function getDictionary(locale: Locale = "vi") {
   return locale;
+}
+
+export async function getOkrOverview() {
+  await ensureSeeded();
+
+  const [currentUser, periods, objectives, users] = await Promise.all([
+    getCurrentUser(),
+    prisma.okrPeriod.findMany({
+      orderBy: { startDate: "asc" }
+    }),
+    prisma.objective.findMany({
+      include: {
+        owner: { include: { department: true } },
+        approver: { include: { department: true } },
+        department: true,
+        period: true,
+        keyResults: {
+          include: {
+            linkedKpi: true,
+            checkIns: {
+              orderBy: { createdAt: "desc" }
+            },
+            tasks: true
+          }
+        }
+      },
+      orderBy: { createdAt: "asc" }
+    }),
+    getUsers()
+  ]);
+
+  return {
+    currentUser,
+    periods: periods.map((period) => ({
+      id: period.id,
+      name: period.name,
+      type: period.type,
+      startDate: period.startDate.toISOString(),
+      endDate: period.endDate.toISOString()
+    })),
+    objectives: objectives.map((objective) => ({
+      id: objective.id,
+      title: objective.title,
+      description: objective.description ?? "",
+      status: objective.status,
+      progress: objective.progress,
+      health: objective.health,
+      owner: mapUser(objective.owner),
+      approver: objective.approver ? mapUser(objective.approver) : null,
+      parentId: objective.parentId,
+      periodName: objective.period.name,
+      departmentName: objective.department?.name ?? "Organization",
+      keyResults: objective.keyResults.map((kr) => ({
+        id: kr.id,
+        title: kr.title,
+        description: kr.description ?? "",
+        targetValue: kr.targetValue,
+        currentValue: kr.currentValue,
+        unit: kr.unit ?? "",
+        progress: kr.progress,
+        health: kr.health,
+        linkedKpiId: kr.linkedKpiId,
+        linkedKpiName: kr.linkedKpi?.name ?? null,
+        checkIns: kr.checkIns.map((checkIn) => ({
+          id: checkIn.id,
+          value: checkIn.value,
+          progress: checkIn.progress,
+          confidence: checkIn.confidence,
+          note: checkIn.note ?? "",
+          health: checkIn.health,
+          createdAt: checkIn.createdAt.toISOString(),
+          userId: checkIn.userId
+        })),
+        linkedTasks: kr.tasks.map((task) => ({
+          id: task.id,
+          title: task.title
+        }))
+      }))
+    })),
+    users
+  } satisfies OkrOverview;
+}
+
+export async function createObjective(input: {
+  periodId: string;
+  ownerId: string;
+  approverId: string;
+  departmentId?: string;
+  parentId?: string;
+  title: string;
+  description: string;
+}) {
+  await ensureSeeded();
+  const owner = await prisma.user.findUniqueOrThrow({ where: { id: input.ownerId } });
+
+  await prisma.objective.create({
+    data: {
+      orgId: owner.orgId,
+      periodId: input.periodId,
+      ownerId: input.ownerId,
+      approverId: input.approverId,
+      departmentId: input.departmentId || null,
+      parentId: input.parentId || null,
+      title: input.title,
+      description: input.description,
+      status: "ACTIVE",
+      progress: 0,
+      health: "YELLOW"
+    }
+  });
+}
+
+export async function createKeyResult(input: {
+  objectiveId: string;
+  title: string;
+  description: string;
+  targetValue: number;
+  unit: string;
+  linkedKpiId?: string;
+}) {
+  await ensureSeeded();
+
+  await prisma.keyResult.create({
+    data: {
+      objectiveId: input.objectiveId,
+      title: input.title,
+      description: input.description,
+      targetValue: input.targetValue,
+      currentValue: 0,
+      unit: input.unit,
+      progress: 0,
+      health: "YELLOW",
+      linkedKpiId: input.linkedKpiId || null
+    }
+  });
+}
+
+export async function submitOkrCheckIn(input: {
+  keyResultId: string;
+  userId: string;
+  value: number;
+  note: string;
+  confidence: "LOW" | "MEDIUM" | "HIGH";
+}) {
+  await ensureSeeded();
+
+  const keyResult = await prisma.keyResult.findUniqueOrThrow({
+    where: { id: input.keyResultId },
+    include: { objective: true }
+  });
+
+  const progress = Math.max(0, Math.min(100, Math.round((input.value / Math.max(keyResult.targetValue, 1)) * 100)));
+  const health = computeTrafficLight(progress);
+
+  await prisma.okrCheckIn.create({
+    data: {
+      keyResultId: input.keyResultId,
+      userId: input.userId,
+      value: input.value,
+      progress,
+      confidence: input.confidence,
+      note: input.note,
+      health
+    }
+  });
+
+  await prisma.keyResult.update({
+    where: { id: input.keyResultId },
+    data: {
+      currentValue: input.value,
+      progress,
+      health
+    }
+  });
+
+  const keyResults = await prisma.keyResult.findMany({
+    where: { objectiveId: keyResult.objectiveId }
+  });
+  const objectiveProgress =
+    keyResults.length === 0
+      ? 0
+      : Math.round(keyResults.reduce((sum, item) => sum + item.progress, 0) / keyResults.length);
+
+  await prisma.objective.update({
+    where: { id: keyResult.objectiveId },
+    data: {
+      progress: objectiveProgress,
+      health: computeTrafficLight(objectiveProgress)
+    }
+  });
 }
 
 export async function createKpiAssignment(input: {

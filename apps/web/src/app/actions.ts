@@ -3,7 +3,7 @@
 import { revalidatePath } from "next/cache";
 import { redirect } from "next/navigation";
 import { signInWithPassword, signOutSession } from "@/lib/auth";
-import { createKpiAssignment, createProject, createTask } from "@/lib/repository";
+import { createKpiAssignment, createKeyResult, createObjective, createProject, createTask } from "@/lib/repository";
 import type { Priority } from "@/lib/types";
 
 export async function loginAction(formData: FormData) {
@@ -95,4 +95,54 @@ export async function createKpiAssignmentAction(formData: FormData) {
   });
 
   revalidatePath("/kpi");
+}
+
+export async function createObjectiveAction(formData: FormData) {
+  const periodId = String(formData.get("periodId") ?? "").trim();
+  const ownerId = String(formData.get("ownerId") ?? "").trim();
+  const approverId = String(formData.get("approverId") ?? "").trim();
+  const departmentId = String(formData.get("departmentId") ?? "").trim();
+  const parentId = String(formData.get("parentId") ?? "").trim();
+  const title = String(formData.get("title") ?? "").trim();
+  const description = String(formData.get("description") ?? "").trim();
+
+  if (!periodId || !ownerId || !approverId || !title) {
+    return;
+  }
+
+  await createObjective({
+    periodId,
+    ownerId,
+    approverId,
+    departmentId,
+    parentId,
+    title,
+    description
+  });
+
+  revalidatePath("/okr");
+}
+
+export async function createKeyResultAction(formData: FormData) {
+  const objectiveId = String(formData.get("objectiveId") ?? "").trim();
+  const title = String(formData.get("title") ?? "").trim();
+  const description = String(formData.get("description") ?? "").trim();
+  const targetValue = Number(formData.get("targetValue") ?? 0);
+  const unit = String(formData.get("unit") ?? "").trim();
+  const linkedKpiId = String(formData.get("linkedKpiId") ?? "").trim();
+
+  if (!objectiveId || !title) {
+    return;
+  }
+
+  await createKeyResult({
+    objectiveId,
+    title,
+    description,
+    targetValue: Number.isFinite(targetValue) ? targetValue : 0,
+    unit,
+    linkedKpiId
+  });
+
+  revalidatePath("/okr");
 }

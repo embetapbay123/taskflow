@@ -1,7 +1,9 @@
 import "dotenv/config";
 import bcrypt from "bcryptjs";
-import prismaPkg from "@prisma/client";
+import { createRequire } from "node:module";
 
+const require = createRequire(import.meta.url);
+const prismaPkg = require("@prisma/client");
 const {
   PrismaClient,
   ProjectHealth,
@@ -24,6 +26,10 @@ const prisma = new PrismaClient();
 async function main() {
   const defaultPassword = await bcrypt.hash("Taskflow123!", 10);
 
+  await prisma.okrCheckIn.deleteMany();
+  await prisma.keyResult.deleteMany();
+  await prisma.objective.deleteMany();
+  await prisma.okrPeriod.deleteMany();
   await prisma.kpiCheckIn.deleteMany();
   await prisma.kpiAssignment.deleteMany();
   await prisma.kpi.deleteMany();
@@ -429,6 +435,118 @@ async function main() {
         trafficLight: KpiTrafficLight.RED,
         scoreSnapshot: 43,
         createdAt: new Date("2026-05-28")
+      }
+    ]
+  });
+
+  const okrPeriod = await prisma.okrPeriod.create({
+    data: {
+      orgId: organization.id,
+      name: "Q3 2026",
+      type: "QUARTERLY",
+      startDate: new Date("2026-07-01"),
+      endDate: new Date("2026-09-30")
+    }
+  });
+
+  const companyObjective = await prisma.objective.create({
+    data: {
+      orgId: organization.id,
+      periodId: okrPeriod.id,
+      ownerId: minhAnh.id,
+      approverId: minhAnh.id,
+      title: "Ra mat TaskFlow KPI phase rollout on dinh cho toan cong ty",
+      description: "Ket hop task execution, KPI va OKR trong mot workspace van hanh thong nhat.",
+      status: "ACTIVE",
+      progress: 62,
+      health: "YELLOW"
+    }
+  });
+
+  const productObjective = await prisma.objective.create({
+    data: {
+      orgId: organization.id,
+      periodId: okrPeriod.id,
+      parentId: companyObjective.id,
+      ownerId: thanhSon.id,
+      approverId: minhAnh.id,
+      departmentId: byCode.PROD.id,
+      title: "Hoan thien web app MVP va workflow performance core",
+      description: "Deliver task management, KPI check-in va OKR tracking trong cung mot release.",
+      status: "ACTIVE",
+      progress: 68,
+      health: "YELLOW"
+    }
+  });
+
+  const kr1 = await prisma.keyResult.create({
+    data: {
+      objectiveId: companyObjective.id,
+      title: "80% team adoption cho workflow task + KPI trong pilot group",
+      description: "Do bang tan suat su dung hang tuan cua nhom pilot.",
+      targetValue: 80,
+      currentValue: 64,
+      unit: "%",
+      progress: 80,
+      health: "YELLOW",
+      linkedKpiId: reviewKpi.id
+    }
+  });
+
+  const kr2 = await prisma.keyResult.create({
+    data: {
+      objectiveId: productObjective.id,
+      title: "Hoan thanh 100% core modules cho release demo",
+      description: "Task, KPI, OKR, auth va reporting base phai thao tac duoc.",
+      targetValue: 100,
+      currentValue: 72,
+      unit: "%",
+      progress: 72,
+      health: "YELLOW",
+      linkedKpiId: releaseKpi.id
+    }
+  });
+
+  await prisma.task.update({
+    where: { id: task2.id },
+    data: { keyResultId: kr2.id }
+  });
+  await prisma.task.update({
+    where: { id: task3.id },
+    data: { keyResultId: kr2.id }
+  });
+
+  await prisma.okrCheckIn.createMany({
+    data: [
+      {
+        keyResultId: kr1.id,
+        userId: yenNhi.id,
+        value: 58,
+        progress: 73,
+        confidence: "MEDIUM",
+        note: "Pilot adoption tang deu, can nhac them check-in weekly.",
+        health: "YELLOW",
+        createdAt: new Date("2026-07-12")
+      },
+      {
+        keyResultId: kr1.id,
+        userId: yenNhi.id,
+        value: 64,
+        progress: 80,
+        confidence: "HIGH",
+        note: "Sau training va digest notification, adoption da tang ro.",
+        health: "YELLOW",
+        createdAt: new Date("2026-07-19")
+      },
+      {
+        keyResultId: kr2.id,
+        userId: thanhSon.id,
+        value: 72,
+        progress: 72,
+        confidence: "HIGH",
+        note: "Task, KPI va auth da on; dang day tiep OKR va review cycle.",
+        health: "YELLOW",
+        createdAt: new Date("2026-07-20")
       }
     ]
   });
