@@ -53,6 +53,17 @@ type ReportsWorkspaceProps = {
     completedAt: string | null;
     requestedByName: string;
   }[];
+  scheduledReports: {
+    id: string;
+    name: string;
+    type: string;
+    format: string;
+    frequency: string;
+    recipientMode: string;
+    isActive: boolean;
+    nextRunAt: string | null;
+    lastRunAt: string | null;
+  }[];
 };
 
 type BonusPreview = {
@@ -75,6 +86,14 @@ export function ReportsWorkspace(props: ReportsWorkspaceProps) {
   const [exportType, setExportType] = useState("DASHBOARD");
   const [exportFormat, setExportFormat] = useState("JSON");
   const [exportFeedback, setExportFeedback] = useState("");
+  const [scheduleName, setScheduleName] = useState("");
+  const [scheduleType, setScheduleType] = useState("DASHBOARD");
+  const [scheduleFormat, setScheduleFormat] = useState("JSON");
+  const [scheduleFrequency, setScheduleFrequency] = useState("WEEKLY");
+  const [scheduleRecipientMode, setScheduleRecipientMode] = useState("self");
+  const [scheduleDayOfWeek, setScheduleDayOfWeek] = useState("1");
+  const [scheduleDayOfMonth, setScheduleDayOfMonth] = useState("1");
+  const [scheduleFeedback, setScheduleFeedback] = useState("");
 
   async function runSimulation() {
     const response = await fetch("/api/reports/bonus-simulate", {
@@ -110,6 +129,57 @@ export function ReportsWorkspace(props: ReportsWorkspaceProps) {
 
     const data = (await response.json()) as { exportId: string; status: string };
     setExportFeedback(`Đã tạo export ${data.exportId.slice(0, 8)} với trạng thái ${data.status}. Tải lại trang để thấy file mới nhất.`);
+  }
+
+  async function createScheduledReport() {
+    setScheduleFeedback("Đang tạo lịch báo cáo...");
+    const response = await fetch("/api/reports/scheduled", {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json"
+      },
+      body: JSON.stringify({
+        name: scheduleName,
+        type: scheduleType,
+        format: scheduleFormat,
+        frequency: scheduleFrequency,
+        recipientMode: scheduleRecipientMode,
+        dayOfWeek: Number(scheduleDayOfWeek),
+        dayOfMonth: Number(scheduleDayOfMonth)
+      })
+    });
+
+    if (!response.ok) {
+      setScheduleFeedback("Tạo lịch báo cáo thất bại.");
+      return;
+    }
+
+    setScheduleFeedback("Đã tạo scheduled report. Tải lại trang để thấy item mới.");
+    setScheduleName("");
+  }
+
+  async function runScheduledReport(reportId: string) {
+    setScheduleFeedback("Đang chạy lịch báo cáo...");
+    const response = await fetch(`/api/reports/scheduled/${reportId}/run`, {
+      method: "POST"
+    });
+    if (!response.ok) {
+      setScheduleFeedback("Chạy lịch báo cáo thất bại.");
+      return;
+    }
+    setScheduleFeedback("Đã chạy lịch báo cáo. Tải lại trang để thấy export và notification mới.");
+  }
+
+  async function toggleScheduledReport(reportId: string) {
+    setScheduleFeedback("Đang cập nhật lịch báo cáo...");
+    const response = await fetch(`/api/reports/scheduled/${reportId}`, {
+      method: "PATCH"
+    });
+    if (!response.ok) {
+      setScheduleFeedback("Cập nhật lịch báo cáo thất bại.");
+      return;
+    }
+    setScheduleFeedback("Đã cập nhật trạng thái scheduled report. Tải lại trang để thấy thay đổi.");
   }
 
   return (
@@ -253,6 +323,86 @@ export function ReportsWorkspace(props: ReportsWorkspaceProps) {
                 Download
               </a>
             ) : null}
+          </div>
+        ))}
+      </Card>
+
+      <Card>
+        <SectionTitle>Scheduled reports</SectionTitle>
+        <div className="project-grid">
+          <input
+            className="input"
+            value={scheduleName}
+            onChange={(event) => setScheduleName(event.target.value)}
+            placeholder="Tên lịch báo cáo"
+          />
+          <select className="select" value={scheduleType} onChange={(event) => setScheduleType(event.target.value)}>
+            <option value="DASHBOARD">DASHBOARD</option>
+            <option value="TASKS">TASKS</option>
+            <option value="KPI">KPI</option>
+            <option value="OKR">OKR</option>
+            <option value="WORKLOAD">WORKLOAD</option>
+            <option value="PERFORMANCE">PERFORMANCE</option>
+          </select>
+          <select className="select" value={scheduleFormat} onChange={(event) => setScheduleFormat(event.target.value)}>
+            <option value="JSON">JSON</option>
+            <option value="CSV">CSV</option>
+          </select>
+          <select className="select" value={scheduleFrequency} onChange={(event) => setScheduleFrequency(event.target.value)}>
+            <option value="DAILY">DAILY</option>
+            <option value="WEEKLY">WEEKLY</option>
+            <option value="MONTHLY">MONTHLY</option>
+          </select>
+          <select className="select" value={scheduleRecipientMode} onChange={(event) => setScheduleRecipientMode(event.target.value)}>
+            <option value="self">self</option>
+            <option value="department">department</option>
+          </select>
+          <input
+            className="input"
+            type="number"
+            min="0"
+            max="6"
+            value={scheduleDayOfWeek}
+            onChange={(event) => setScheduleDayOfWeek(event.target.value)}
+            placeholder="Day of week"
+          />
+          <input
+            className="input"
+            type="number"
+            min="1"
+            max="31"
+            value={scheduleDayOfMonth}
+            onChange={(event) => setScheduleDayOfMonth(event.target.value)}
+            placeholder="Day of month"
+          />
+          <button type="button" className="button" onClick={() => void createScheduledReport()}>
+            Tạo lịch báo cáo
+          </button>
+        </div>
+        {scheduleFeedback ? <p className="muted">{scheduleFeedback}</p> : null}
+        <div className="divider" />
+        {props.scheduledReports.map((item) => (
+          <div key={item.id} className="task-card">
+            <div className="row">
+              <strong>{item.name}</strong>
+              <span className="tag">
+                {item.frequency} · {item.isActive ? "ACTIVE" : "PAUSED"}
+              </span>
+            </div>
+            <div className="task-meta">
+              <span>{item.type}</span>
+              <span>{item.format}</span>
+              <span>{item.recipientMode}</span>
+              <span>{item.nextRunAt ? new Date(item.nextRunAt).toLocaleString("vi-VN") : "No next run"}</span>
+            </div>
+            <div className="row" style={{ marginTop: 12 }}>
+              <button type="button" className="ghost-button" onClick={() => void toggleScheduledReport(item.id)}>
+                {item.isActive ? "Tạm dừng" : "Kích hoạt"}
+              </button>
+              <button type="button" className="button" onClick={() => void runScheduledReport(item.id)}>
+                Run now
+              </button>
+            </div>
           </div>
         ))}
       </Card>

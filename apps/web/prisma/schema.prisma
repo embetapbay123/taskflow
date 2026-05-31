@@ -223,6 +223,12 @@ enum ReportExportStatus {
   FAILED
 }
 
+enum ScheduledReportFrequency {
+  DAILY
+  WEEKLY
+  MONTHLY
+}
+
 model Organization {
   id          String       @id @default(cuid())
   name        String
@@ -248,6 +254,7 @@ model Organization {
   automationExecutions AutomationExecution[]
   projectDocuments ProjectDocument[]
   reportExports  ReportExport[]
+  scheduledReports ScheduledReport[]
 }
 
 model Department {
@@ -319,6 +326,7 @@ model User {
   ownedDocuments ProjectDocument[] @relation("DocumentOwner")
   documentRevisions ProjectDocumentRevision[] @relation("DocumentEditor")
   reportExports ReportExport[] @relation("ReportRequestedBy")
+  scheduledReports ScheduledReport[] @relation("ScheduledReportOwner")
 }
 
 model UserRole {
@@ -719,6 +727,28 @@ model ReportExport {
   completedAt   DateTime?
   organization  Organization       @relation(fields: [orgId], references: [id], onDelete: Cascade)
   requestedBy   User               @relation("ReportRequestedBy", fields: [requestedById], references: [id], onDelete: Cascade)
+}
+
+model ScheduledReport {
+  id             String                   @id @default(cuid())
+  orgId          String
+  requestedById  String
+  name           String
+  type           ReportExportType
+  format         ReportExportFormat
+  frequency      ScheduledReportFrequency
+  dayOfWeek      Int?
+  dayOfMonth     Int?
+  recipientMode  String                  @default("self")
+  filters        String?
+  isActive       Boolean                 @default(true)
+  lastRunAt      DateTime?
+  nextRunAt      DateTime?
+  latestExportId String?
+  createdAt      DateTime                @default(now())
+  updatedAt      DateTime                @updatedAt
+  organization   Organization            @relation(fields: [orgId], references: [id], onDelete: Cascade)
+  requestedBy    User                    @relation("ScheduledReportOwner", fields: [requestedById], references: [id], onDelete: Cascade)
 }
 
 model UserNotificationPreference {

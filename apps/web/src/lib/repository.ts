@@ -14,6 +14,7 @@ import {
   ReportExportFormat,
   ReportExportStatus,
   ReportExportType,
+  ScheduledReportFrequency,
   TaskDependencyType,
   TaskPriority,
   TaskStatusCategory,
@@ -213,6 +214,17 @@ type ReportsOverview = {
     createdAt: string;
     completedAt: string | null;
     requestedByName: string;
+  }[];
+  scheduledReports: {
+    id: string;
+    name: string;
+    type: string;
+    format: string;
+    frequency: string;
+    recipientMode: string;
+    isActive: boolean;
+    nextRunAt: string | null;
+    lastRunAt: string | null;
   }[];
 };
 
@@ -443,6 +455,34 @@ function toCsv(rows: Record<string, string | number>[]) {
     ...rows.map((row) => headers.map((header) => escapeCsvValue(row[header] ?? "")).join(","))
   ];
   return lines.join("\n");
+}
+
+function computeNextRunDate(
+  frequency: ScheduledReportFrequency,
+  dayOfWeek?: number | null,
+  dayOfMonth?: number | null
+) {
+  const now = new Date();
+  const next = new Date(now);
+
+  if (frequency === "DAILY") {
+    next.setDate(now.getDate() + 1);
+    next.setHours(8, 0, 0, 0);
+    return next;
+  }
+
+  if (frequency === "WEEKLY") {
+    const currentDay = now.getDay();
+    const targetDay = dayOfWeek ?? 1;
+    const delta = (targetDay - currentDay + 7) % 7 || 7;
+    next.setDate(now.getDate() + delta);
+    next.setHours(8, 0, 0, 0);
+    return next;
+  }
+
+  next.setMonth(now.getMonth() + 1, dayOfMonth ?? 1);
+  next.setHours(8, 0, 0, 0);
+  return next;
 }
 
 function summarizeAutomationCondition(conditionConfig: string | null | undefined) {
@@ -2367,7 +2407,7 @@ export async function getSearchOverview(query: string) {
 export async function getReportsOverview() {
   await ensureSeeded();
 
-  const [currentUser, tasks, projects, kpiAssignments, objectives, reviewEntries, users, exports] = await Promise.all([
+  const [currentUser, tasks, projects, kpiAssignments, objectives, reviewEntries, users, exports, scheduledReports] = await Promise.all([
     getCurrentUser(),
     prisma.task.findMany({
       include: {
@@ -2396,6 +2436,10 @@ export async function getReportsOverview() {
       include: {
         requestedBy: true
       },
+      orderBy: { createdAt: "desc" },
+      take: 10
+    }),
+    prisma.scheduledReport.findMany({
       orderBy: { createdAt: "desc" },
       take: 10
     })
@@ -2505,6 +2549,17 @@ export async function getReportsOverview() {
       createdAt: item.createdAt.toISOString(),
       completedAt: item.completedAt?.toISOString() ?? null,
       requestedByName: item.requestedBy.fullName
+    })),
+    scheduledReports: scheduledReports.map((item) => ({
+      id: item.id,
+      name: item.name,
+      type: item.type,
+      format: item.format,
+      frequency: item.frequency,
+      recipientMode: item.recipientMode,
+      isActive: item.isActive,
+      nextRunAt: item.nextRunAt?.toISOString() ?? null,
+      lastRunAt: item.lastRunAt?.toISOString() ?? null
     }))
   } satisfies ReportsOverview;
 }
@@ -2640,6 +2695,138 @@ export async function getReportExport(exportId: string) {
     createdAt: exportJob.createdAt.toISOString(),
     completedAt: exportJob.completedAt?.toISOString() ?? null,
     requestedByName: exportJob.requestedBy.fullName
+  };
+}
+
+export async function createScheduledReport(input: {
+  name: string;
+  type: keyof typeof ReportExportType;
+  format: keyof typeof ReportExportFormat;
+  frequency: keyof typeof ScheduledReportFrequency;
+  recipientMode: string;
+  dayOfWeek?: number;
+  dayOfMonth?: number;
+}) {
+  await ensureSeeded();
+  const rawCurrentUser = await getCurrentUserRecord();
+  if (!rawCurrentUser) {
+    throw new Error("No active session.");
+  }
+
+  await prisma.scheduledReport.create({
+    data: {
+      orgId: rawCurrentUser.orgId,
+      requestedById: rawCurrentUser.id,
+      name: input.name,
+      type: input.type,
+      format: input.format,
+      frequency: input.frequency,
+      recipientMode: input.recipientMode,
+      dayOfWeek: input.dayOfWeek ?? null,
+      dayOfMonth: input.dayOfMonth ?? null,
+      nextRunAt: computeNextRunDate(input.frequency, input.dayOfWeek, input.dayOfMonth)
+    }
+  });
+}
+
+export async function toggleScheduledReport(reportId: string) {
+  await ensureSeeded();
+  const report = await prisma.scheduledReport.findUniqueOrThrow({
+    where: { id: reportId }
+  });
+
+  await prisma.scheduledReport.update({
+    where: { id: reportId },
+    data: {
+      isActive: !report.isActive
+    }
+  });
+}
+
+export async function runScheduledReportNow(reportId: string) {
+  await ensureSeeded();
+  const report = await prisma.scheduledReport.findUniqueOrThrow({
+    where: { id: reportId }
+  });
+
+  const exportId = await createReportExport({
+    type: report.type,
+    format: report.format
+  });
+
+  const completedExport = await prisma.reportExport.findUniqueOrThrow({
+    where: { id: exportId }
+  });
+
+  await prisma.scheduledReport.update({
+    where: { id: reportId },
+    data: {
+      lastRunAt: new Date(),
+      nextRunAt: computeNextRunDate(report.frequency, report.dayOfWeek, report.dayOfMonth),
+      latestExportId: exportId
+    }
+  });
+
+  await createNotificationEvent({
+    orgId: report.orgId,
+    userId: report.requestedById,
+    type: NotificationType.SYSTEM_DIGEST,
+    title: `Scheduled report: ${report.name}`,
+    message: `${report.type} export da san sang voi file ${completedExport.fileName}.`,
+    entityType: "scheduled-report",
+    entityId: report.id,
+    actionUrl: `/api/reports/exports/${exportId}/download`
+  });
+
+  return exportId;
+}
+
+export async function sendDigestPreview() {
+  await ensureSeeded();
+  const rawCurrentUser = await getCurrentUserRecord();
+  if (!rawCurrentUser) {
+    throw new Error("No active session.");
+  }
+
+  const [userTasks, assignments, objectives] = await Promise.all([
+    prisma.task.findMany({
+      where: { assigneeId: rawCurrentUser.id },
+      include: { project: true, status: true }
+    }),
+    prisma.kpiAssignment.findMany({
+      where: { ownerId: rawCurrentUser.id }
+    }),
+    prisma.objective.findMany({
+      where: { ownerId: rawCurrentUser.id }
+    })
+  ]);
+
+  const openTasks = userTasks.filter((task) => task.progress < 100).length;
+  const overdueTasks = userTasks.filter((task) => task.dueDate && task.dueDate < new Date() && task.progress < 100).length;
+  const avgKpi =
+    assignments.length === 0 ? 0 : Math.round(assignments.reduce((sum, item) => sum + item.score, 0) / assignments.length);
+  const avgOkr =
+    objectives.length === 0 ? 0 : Math.round(objectives.reduce((sum, item) => sum + item.progress, 0) / objectives.length);
+
+  const message = `Ban co ${openTasks} task dang mo, ${overdueTasks} task qua han, KPI trung binh ${avgKpi}, OKR trung binh ${avgOkr}.`;
+
+  await createNotificationEvent({
+    orgId: rawCurrentUser.orgId,
+    userId: rawCurrentUser.id,
+    type: NotificationType.SYSTEM_DIGEST,
+    title: "Digest preview",
+    message,
+    entityType: "digest",
+    entityId: rawCurrentUser.id,
+    actionUrl: "/notifications"
+  });
+
+  return {
+    openTasks,
+    overdueTasks,
+    avgKpi,
+    avgOkr,
+    message
   };
 }
 

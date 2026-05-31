@@ -39,6 +39,7 @@ type NotificationsWorkspaceProps = {
 
 export function NotificationsWorkspace(props: NotificationsWorkspaceProps) {
   const [pendingIds, setPendingIds] = useState<string[]>([]);
+  const [digestFeedback, setDigestFeedback] = useState("");
 
   async function markAsRead(notificationId: string) {
     setPendingIds((current) => [...current, notificationId]);
@@ -46,6 +47,19 @@ export function NotificationsWorkspace(props: NotificationsWorkspaceProps) {
       method: "POST"
     });
     window.location.reload();
+  }
+
+  async function runDigestPreview() {
+    setDigestFeedback("Đang tạo digest preview...");
+    const response = await fetch("/api/notifications/digest-preview", {
+      method: "POST"
+    });
+    if (!response.ok) {
+      setDigestFeedback("Tạo digest preview thất bại.");
+      return;
+    }
+    const data = (await response.json()) as { message: string };
+    setDigestFeedback(data.message);
   }
 
   return (
@@ -112,6 +126,12 @@ export function NotificationsWorkspace(props: NotificationsWorkspaceProps) {
 
         <Card>
           <SectionTitle>Preferences</SectionTitle>
+          <div className="row" style={{ marginBottom: 12 }}>
+            <button type="button" className="button" onClick={() => void runDigestPreview()}>
+              Chạy digest preview
+            </button>
+            {digestFeedback ? <span className="muted">{digestFeedback}</span> : null}
+          </div>
           <form action={updateNotificationPreferenceAction} className="stack-sm">
             <label className="row">
               <span>In-app notifications</span>

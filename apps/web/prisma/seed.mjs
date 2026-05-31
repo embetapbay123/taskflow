@@ -49,6 +49,9 @@ async function main() {
   if (prisma.reportExport) {
     await prisma.reportExport.deleteMany();
   }
+  if (prisma.scheduledReport) {
+    await prisma.scheduledReport.deleteMany();
+  }
   await prisma.keyResult.deleteMany();
   await prisma.objective.deleteMany();
   await prisma.okrPeriod.deleteMany();
@@ -994,6 +997,41 @@ async function main() {
           content: "revieweeName,performanceScore,bonusAmount\nLe Quan,81,2160",
           downloadUrl: "/api/reports/exports/sample-performance/download",
           completedAt: new Date("2026-05-31T09:20:00.000Z")
+        }
+      ]
+    });
+  }
+
+  if (prisma.scheduledReport) {
+    await prisma.scheduledReport.createMany({
+      data: [
+        {
+          orgId: organization.id,
+          requestedById: minhAnh.id,
+          name: "Executive weekly dashboard",
+          type: "DASHBOARD",
+          format: "JSON",
+          frequency: "WEEKLY",
+          dayOfWeek: 1,
+          recipientMode: "self",
+          filters: JSON.stringify({ scope: "executive" }),
+          isActive: true,
+          lastRunAt: new Date("2026-05-30T08:00:00.000Z"),
+          nextRunAt: new Date("2026-06-01T08:00:00.000Z")
+        },
+        {
+          orgId: organization.id,
+          requestedById: yenNhi.id,
+          name: "Monthly performance digest",
+          type: "PERFORMANCE",
+          format: "CSV",
+          frequency: "MONTHLY",
+          dayOfMonth: 1,
+          recipientMode: "department",
+          filters: JSON.stringify({ cycle: "Q3 2026" }),
+          isActive: true,
+          lastRunAt: new Date("2026-05-31T07:15:00.000Z"),
+          nextRunAt: new Date("2026-06-01T07:15:00.000Z")
         }
       ]
     });
