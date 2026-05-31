@@ -3,7 +3,15 @@
 import { revalidatePath } from "next/cache";
 import { redirect } from "next/navigation";
 import { signInWithPassword, signOutSession } from "@/lib/auth";
-import { createKpiAssignment, createKeyResult, createObjective, createProject, createTask } from "@/lib/repository";
+import {
+  acknowledgeReviewEntry,
+  createKpiAssignment,
+  createKeyResult,
+  createObjective,
+  createProject,
+  createReviewCycle,
+  createTask
+} from "@/lib/repository";
 import type { Priority } from "@/lib/types";
 
 export async function loginAction(formData: FormData) {
@@ -145,4 +153,36 @@ export async function createKeyResultAction(formData: FormData) {
   });
 
   revalidatePath("/okr");
+}
+
+export async function createReviewCycleAction(formData: FormData) {
+  const name = String(formData.get("name") ?? "").trim();
+  const type = String(formData.get("type") ?? "QUARTERLY").trim() as "QUARTERLY" | "SEMI_ANNUAL" | "ANNUAL";
+  const startDate = String(formData.get("startDate") ?? "").trim();
+  const endDate = String(formData.get("endDate") ?? "").trim();
+  const reviewTypes = formData.getAll("reviewTypes").map((value) => String(value));
+
+  if (!name || !startDate || !endDate || reviewTypes.length === 0) {
+    return;
+  }
+
+  await createReviewCycle({
+    name,
+    type,
+    startDate,
+    endDate,
+    reviewTypes
+  });
+
+  revalidatePath("/reviews");
+}
+
+export async function acknowledgeReviewAction(formData: FormData) {
+  const entryId = String(formData.get("entryId") ?? "").trim();
+  if (!entryId) {
+    return;
+  }
+
+  await acknowledgeReviewEntry(entryId);
+  revalidatePath("/reviews");
 }

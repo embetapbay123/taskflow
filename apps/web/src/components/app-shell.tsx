@@ -28,6 +28,7 @@ const nav = [
   { href: "/organization", key: "organization" },
   { href: "/kpi", key: "kpi" },
   { href: "/okr", key: "okr" },
+  { href: "/reviews", key: "reviews" },
   { href: "/settings", key: "settings" }
 ];
 

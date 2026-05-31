@@ -118,6 +118,30 @@ enum OkrConfidence {
   HIGH
 }
 
+enum ReviewCycleType {
+  QUARTERLY
+  SEMI_ANNUAL
+  ANNUAL
+}
+
+enum ReviewCycleStatus {
+  DRAFT
+  ACTIVE
+  CLOSED
+}
+
+enum ReviewType {
+  SELF
+  MANAGER
+  PEER
+}
+
+enum ReviewEntryStatus {
+  PENDING
+  SUBMITTED
+  ACKNOWLEDGED
+}
+
 model Organization {
   id          String       @id @default(cuid())
   name        String
@@ -137,6 +161,7 @@ model Organization {
   tasks       Task[]
   okrPeriods  OkrPeriod[]
   objectives  Objective[]
+  reviewCycles ReviewCycle[]
 }
 
 model Department {
@@ -199,6 +224,8 @@ model User {
   ownedObjectives Objective[] @relation("ObjectiveOwner")
   approvedObjectives Objective[] @relation("ObjectiveApprover")
   keyResultCheckIns OkrCheckIn[]
+  reviewEntries     ReviewEntry[] @relation("Reviewee")
+  reviewAssignments ReviewEntry[] @relation("Reviewer")
 }
 
 model UserRole {
@@ -490,4 +517,45 @@ model OkrCheckIn {
   createdAt      DateTime       @default(now())
   keyResult      KeyResult      @relation(fields: [keyResultId], references: [id], onDelete: Cascade)
   user           User           @relation(fields: [userId], references: [id], onDelete: Cascade)
+}
+
+model ReviewCycle {
+  id            String            @id @default(cuid())
+  orgId         String
+  name          String
+  type          ReviewCycleType
+  status        ReviewCycleStatus @default(DRAFT)
+  startDate     DateTime
+  endDate       DateTime
+  reviewTypes   String
+  createdAt     DateTime          @default(now())
+  updatedAt     DateTime          @updatedAt
+  organization  Organization      @relation(fields: [orgId], references: [id], onDelete: Cascade)
+  entries       ReviewEntry[]
+}
+
+model ReviewEntry {
+  id               String            @id @default(cuid())
+  cycleId          String
+  revieweeId       String
+  reviewerId       String
+  type             ReviewType
+  status           ReviewEntryStatus @default(PENDING)
+  rating           Float?
+  answers          String?
+  achievements     String?
+  nextGoals        String?
+  kpiScoreSnapshot Float             @default(0)
+  okrScoreSnapshot Float             @default(0)
+  reviewScore      Float             @default(0)
+  performanceScore Float             @default(0)
+  bonusMultiplier  Float             @default(0)
+  bonusAmount      Float             @default(0)
+  submittedAt      DateTime?
+  acknowledgedAt   DateTime?
+  createdAt        DateTime          @default(now())
+  updatedAt        DateTime          @updatedAt
+  cycle            ReviewCycle       @relation(fields: [cycleId], references: [id], onDelete: Cascade)
+  reviewee         User              @relation("Reviewee", fields: [revieweeId], references: [id], onDelete: Cascade)
+  reviewer         User              @relation("Reviewer", fields: [reviewerId], references: [id], onDelete: Cascade)
 }

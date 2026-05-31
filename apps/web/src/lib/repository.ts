@@ -121,6 +121,39 @@ type OkrOverview = {
   users: User[];
 };
 
+type ReviewOverview = {
+  currentUser: User;
+  cycles: {
+    id: string;
+    name: string;
+    type: string;
+    status: string;
+    startDate: string;
+    endDate: string;
+    reviewTypes: string[];
+  }[];
+  entries: {
+    id: string;
+    cycleId: string;
+    cycleName: string;
+    reviewee: User;
+    reviewer: User;
+    type: string;
+    status: string;
+    rating: number;
+    achievements: string;
+    nextGoals: string;
+    kpiScoreSnapshot: number;
+    okrScoreSnapshot: number;
+    reviewScore: number;
+    performanceScore: number;
+    bonusMultiplier: number;
+    bonusAmount: number;
+    answers: { question: string; answer: string }[];
+  }[];
+  users: User[];
+};
+
 function mapRole(position?: string | null, level?: string | null) {
   return [position, level].filter(Boolean).join(" · ") || "Employee";
 }
@@ -179,6 +212,17 @@ function safeParseArray(value?: string | null) {
     return JSON.parse(value) as string[];
   } catch {
     return [];
+  }
+}
+
+function safeParseJson<T>(value: string | null | undefined, fallback: T): T {
+  if (!value) {
+    return fallback;
+  }
+  try {
+    return JSON.parse(value) as T;
+  } catch {
+    return fallback;
   }
 }
 
@@ -875,6 +919,199 @@ export async function submitOkrCheckIn(input: {
     data: {
       progress: objectiveProgress,
       health: computeTrafficLight(objectiveProgress)
+    }
+  });
+}
+
+function computeBonusMultiplier(performanceScore: number) {
+  if (performanceScore >= 90) return 1.5;
+  if (performanceScore >= 75) return 1.2;
+  if (performanceScore >= 60) return 1.0;
+  if (performanceScore >= 45) return 0.7;
+  return 0;
+}
+
+async function getUserKpiScore(userId: string) {
+  const assignments = await prisma.kpiAssignment.findMany({
+    where: { ownerId: userId }
+  });
+  if (assignments.length === 0) return 0;
+  return Math.round(assignments.reduce((sum, item) => sum + item.score, 0) / assignments.length);
+}
+
+async function getUserOkrScore(userId: string) {
+  const objectives = await prisma.objective.findMany({
+    where: { ownerId: userId }
+  });
+  if (objectives.length === 0) return 0;
+  return Math.round(objectives.reduce((sum, item) => sum + item.progress, 0) / objectives.length);
+}
+
+export async function getReviewOverview() {
+  await ensureSeeded();
+
+  const [currentUser, cycles, entries, users] = await Promise.all([
+    getCurrentUser(),
+    prisma.reviewCycle.findMany({
+      orderBy: { startDate: "asc" }
+    }),
+    prisma.reviewEntry.findMany({
+      include: {
+        cycle: true,
+        reviewee: { include: { department: true } },
+        reviewer: { include: { department: true } }
+      },
+      orderBy: { createdAt: "asc" }
+    }),
+    getUsers()
+  ]);
+
+  return {
+    currentUser,
+    cycles: cycles.map((cycle) => ({
+      id: cycle.id,
+      name: cycle.name,
+      type: cycle.type,
+      status: cycle.status,
+      startDate: cycle.startDate.toISOString(),
+      endDate: cycle.endDate.toISOString(),
+      reviewTypes: safeParseJson<string[]>(cycle.reviewTypes, [])
+    })),
+    entries: entries.map((entry) => ({
+      id: entry.id,
+      cycleId: entry.cycleId,
+      cycleName: entry.cycle.name,
+      reviewee: mapUser(entry.reviewee),
+      reviewer: mapUser(entry.reviewer),
+      type: entry.type,
+      status: entry.status,
+      rating: entry.rating ?? 0,
+      achievements: entry.achievements ?? "",
+      nextGoals: entry.nextGoals ?? "",
+      kpiScoreSnapshot: entry.kpiScoreSnapshot,
+      okrScoreSnapshot: entry.okrScoreSnapshot,
+      reviewScore: entry.reviewScore,
+      performanceScore: entry.performanceScore,
+      bonusMultiplier: entry.bonusMultiplier,
+      bonusAmount: entry.bonusAmount,
+      answers: safeParseJson<{ question: string; answer: string }[]>(entry.answers, [])
+    })),
+    users
+  } satisfies ReviewOverview;
+}
+
+export async function createReviewCycle(input: {
+  name: string;
+  type: "QUARTERLY" | "SEMI_ANNUAL" | "ANNUAL";
+  startDate: string;
+  endDate: string;
+  reviewTypes: string[];
+}) {
+  await ensureSeeded();
+  const currentUser = await getCurrentUserRecord();
+  if (!currentUser) {
+    throw new Error("No active session.");
+  }
+
+  const cycle = await prisma.reviewCycle.create({
+    data: {
+      orgId: currentUser.orgId,
+      name: input.name,
+      type: input.type,
+      status: "ACTIVE",
+      startDate: new Date(input.startDate),
+      endDate: new Date(input.endDate),
+      reviewTypes: JSON.stringify(input.reviewTypes)
+    }
+  });
+
+  const users = await prisma.user.findMany({
+    where: { orgId: currentUser.orgId, status: "active" }
+  });
+
+  for (const user of users) {
+    const kpiScore = await getUserKpiScore(user.id);
+    const okrScore = await getUserOkrScore(user.id);
+
+    if (input.reviewTypes.includes("SELF")) {
+      await prisma.reviewEntry.create({
+        data: {
+          cycleId: cycle.id,
+          revieweeId: user.id,
+          reviewerId: user.id,
+          type: "SELF",
+          kpiScoreSnapshot: kpiScore,
+          okrScoreSnapshot: okrScore
+        }
+      });
+    }
+
+    if (input.reviewTypes.includes("MANAGER") && user.managerId) {
+      await prisma.reviewEntry.create({
+        data: {
+          cycleId: cycle.id,
+          revieweeId: user.id,
+          reviewerId: user.managerId,
+          type: "MANAGER",
+          kpiScoreSnapshot: kpiScore,
+          okrScoreSnapshot: okrScore
+        }
+      });
+    }
+  }
+}
+
+export async function submitReviewEntry(input: {
+  entryId: string;
+  rating: number;
+  achievements: string;
+  nextGoals: string;
+  answers: { question: string; answer: string }[];
+}) {
+  await ensureSeeded();
+
+  const entry = await prisma.reviewEntry.findUniqueOrThrow({
+    where: { id: input.entryId },
+    include: {
+      reviewee: true
+    }
+  });
+
+  const reviewScore = Math.max(0, Math.min(100, Math.round((input.rating / 5) * 100)));
+  const performanceScore = Math.round(
+    entry.kpiScoreSnapshot * 0.5 +
+      entry.okrScoreSnapshot * 0.3 +
+      reviewScore * 0.2
+  );
+  const bonusMultiplier = computeBonusMultiplier(performanceScore);
+  const baseSalary = entry.reviewee.baseSalary ?? 0;
+  const bonusAmount = Math.round(baseSalary * bonusMultiplier * 0.1);
+
+  await prisma.reviewEntry.update({
+    where: { id: input.entryId },
+    data: {
+      status: "SUBMITTED",
+      rating: input.rating,
+      answers: JSON.stringify(input.answers),
+      achievements: input.achievements,
+      nextGoals: input.nextGoals,
+      reviewScore,
+      performanceScore,
+      bonusMultiplier,
+      bonusAmount,
+      submittedAt: new Date()
+    }
+  });
+}
+
+export async function acknowledgeReviewEntry(entryId: string) {
+  await ensureSeeded();
+
+  await prisma.reviewEntry.update({
+    where: { id: entryId },
+    data: {
+      status: "ACKNOWLEDGED",
+      acknowledgedAt: new Date()
     }
   });
 }

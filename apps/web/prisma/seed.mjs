@@ -30,6 +30,8 @@ async function main() {
   await prisma.keyResult.deleteMany();
   await prisma.objective.deleteMany();
   await prisma.okrPeriod.deleteMany();
+  await prisma.reviewEntry.deleteMany();
+  await prisma.reviewCycle.deleteMany();
   await prisma.kpiCheckIn.deleteMany();
   await prisma.kpiAssignment.deleteMany();
   await prisma.kpi.deleteMany();
@@ -547,6 +549,73 @@ async function main() {
         note: "Task, KPI va auth da on; dang day tiep OKR va review cycle.",
         health: "YELLOW",
         createdAt: new Date("2026-07-20")
+      }
+    ]
+  });
+
+  const reviewCycle = await prisma.reviewCycle.create({
+    data: {
+      orgId: organization.id,
+      name: "Q3 2026 Performance Review",
+      type: "QUARTERLY",
+      status: "ACTIVE",
+      startDate: new Date("2026-09-20"),
+      endDate: new Date("2026-10-05"),
+      reviewTypes: JSON.stringify(["SELF", "MANAGER", "PEER"])
+    }
+  });
+
+  await prisma.reviewEntry.createMany({
+    data: [
+      {
+        cycleId: reviewCycle.id,
+        revieweeId: leQuan.id,
+        reviewerId: leQuan.id,
+        type: "SELF",
+        status: "SUBMITTED",
+        rating: 4.2,
+        answers: JSON.stringify([
+          { question: "Tu danh gia ket qua ky nay", answer: "Hoan thanh duoc task + KPI + OKR foundations." },
+          { question: "Can cai thien gi", answer: "Can tang toc testing va reporting automation." }
+        ]),
+        achievements: "Xay dung xong fullstack foundation cho task, KPI va OKR.",
+        nextGoals: "Hoan thien review cycle, reporting va permission.",
+        kpiScoreSnapshot: 84,
+        okrScoreSnapshot: 72,
+        reviewScore: 84,
+        performanceScore: 81.2,
+        bonusMultiplier: 1.2,
+        bonusAmount: 2160,
+        submittedAt: new Date("2026-09-23")
+      },
+      {
+        cycleId: reviewCycle.id,
+        revieweeId: leQuan.id,
+        reviewerId: ngocHa.id,
+        type: "MANAGER",
+        status: "PENDING",
+        kpiScoreSnapshot: 84,
+        okrScoreSnapshot: 72,
+        performanceScore: 0
+      },
+      {
+        cycleId: reviewCycle.id,
+        revieweeId: leQuan.id,
+        reviewerId: thanhSon.id,
+        type: "PEER",
+        status: "SUBMITTED",
+        rating: 4.0,
+        answers: JSON.stringify([
+          { question: "Teamwork", answer: "Phan hoi nhanh va chap nhan feedback tot." },
+          { question: "Communication", answer: "Giao tiep ro rang, cap nhat deu." }
+        ]),
+        kpiScoreSnapshot: 84,
+        okrScoreSnapshot: 72,
+        reviewScore: 80,
+        performanceScore: 79,
+        bonusMultiplier: 1.2,
+        bonusAmount: 2160,
+        submittedAt: new Date("2026-09-24")
       }
     ]
   });
