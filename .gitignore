@@ -6,5 +6,8 @@ coverage
 .npm-cache
 *.log
 *.tsbuildinfo
+.env
+*.db
+*.db-journal
 .DS_Store
 Thumbs.db

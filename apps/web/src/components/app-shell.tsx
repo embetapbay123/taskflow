@@ -24,7 +24,10 @@ const nav = [
   { href: "/projects", key: "projects" },
   { href: "/my-tasks", key: "myTasks" },
   { href: "/calendar", key: "calendar" },
-  { href: "/analytics", key: "analytics" }
+  { href: "/analytics", key: "analytics" },
+  { href: "/organization", key: "organization" },
+  { href: "/kpi", key: "kpi" },
+  { href: "/settings", key: "settings" }
 ];
 
 export function AppShell({ children }: { children: ReactNode }) {
@@ -41,7 +44,7 @@ export function AppShell({ children }: { children: ReactNode }) {
             <div className="brand-lockup">
               <div className="section-kicker">TaskFlow KPI</div>
               <h1>Work execution with KPI alignment</h1>
-              <p>Build thực dụng theo Phase 0 + Phase 1 MVP, sẵn đường để nối sang KPI và OKR.</p>
+              <p>Build fullstack bám roadmap: task execution, organization, KPI foundation và luồng mở rộng cho các phase sau.</p>
             </div>
 
             <nav className="nav-list">
@@ -51,7 +54,7 @@ export function AppShell({ children }: { children: ReactNode }) {
                   href={item.href}
                   className={`nav-link ${pathname === item.href ? "active" : ""}`}
                 >
-                  {labels[item.key]}
+                  {labels[item.key] ?? item.key}
                 </Link>
               ))}
             </nav>
@@ -94,4 +97,3 @@ export function AppShell({ children }: { children: ReactNode }) {
     </LocaleContext.Provider>
   );
 }
-

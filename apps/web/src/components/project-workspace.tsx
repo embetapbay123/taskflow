@@ -1,30 +1,73 @@
 "use client";
 
 import { useMemo, useState } from "react";
-import { getTasksByProject, getUser, t, formatDate } from "@/lib/utils";
+import { formatDate, t } from "@/lib/utils";
 import { useLocale } from "@/components/app-shell";
 import { Card, PriorityBadge, ProgressBar, SectionTitle, StatusBadge } from "@/components/ui";
-import type { Project, Task, TaskStatus } from "@/lib/types";
+import type { Project, Task, TaskStatus, User } from "@/lib/types";
 
 type ViewMode = "list" | "board" | "timeline";
 
-export function ProjectWorkspace({ project }: { project: Project }) {
+type StatusOption = {
+  id: string;
+  name: TaskStatus;
+  color?: string | null;
+};
+
+export function ProjectWorkspace({
+  project,
+  tasks,
+  users,
+  statusOptions
+}: {
+  project: Project;
+  tasks: Task[];
+  users: User[];
+  statusOptions: StatusOption[];
+}) {
   const [view, setView] = useState<ViewMode>("list");
   const [search, setSearch] = useState("");
   const [status, setStatus] = useState<"All" | TaskStatus>("All");
+  const [localTasks, setLocalTasks] = useState(tasks);
   const { locale } = useLocale();
 
-  const projectTasks = useMemo(() => getTasksByProject(project.id), [project.id]);
   const filtered = useMemo(() => {
-    return projectTasks.filter((task) => {
-      const term = `${task.code} ${task.title} ${getUser(task.assigneeId)?.name ?? ""}`.toLowerCase();
+    return localTasks.filter((task) => {
+      const term = `${task.code} ${task.title} ${users.find((item) => item.id === task.assigneeId)?.name ?? ""}`.toLowerCase();
       const searchOk = term.includes(search.toLowerCase());
       const statusOk = status === "All" || task.status === status;
       return searchOk && statusOk;
     });
-  }, [projectTasks, search, status]);
+  }, [localTasks, search, status, users]);
 
-  const selectedTask = filtered[0] ?? projectTasks[0];
+  const selectedTask = filtered[0] ?? localTasks[0];
+
+  async function handleStatusChange(taskId: string, nextStatusId: string) {
+    await fetch(`/api/tasks/${taskId}/status`, {
+      method: "PATCH",
+      headers: {
+        "Content-Type": "application/json"
+      },
+      body: JSON.stringify({ statusId: nextStatusId })
+    });
+
+    const targetStatus = statusOptions.find((item) => item.id === nextStatusId);
+    if (!targetStatus) {
+      return;
+    }
+
+    setLocalTasks((current) =>
+      current.map((task) =>
+        task.id === taskId
+          ? {
+              ...task,
+              status: targetStatus.name,
+              progress: targetStatus.name === "Done" ? 100 : task.progress
+            }
+          : task
+      )
+    );
+  }
 
   return (
     <div className="page-grid">
@@ -69,10 +112,16 @@ export function ProjectWorkspace({ project }: { project: Project }) {
           <div className="split-grid">
             <div className="stack-sm">
               {filtered.map((task) => (
-                <TaskListCard key={task.id} task={task} />
+                <TaskListCard
+                  key={task.id}
+                  task={task}
+                  users={users}
+                  statusOptions={statusOptions}
+                  onStatusChange={handleStatusChange}
+                />
               ))}
             </div>
-            <TaskDetail task={selectedTask} />
+            <TaskDetail task={selectedTask} users={users} />
           </div>
         )}
 
@@ -87,7 +136,14 @@ export function ProjectWorkspace({ project }: { project: Project }) {
                 {filtered
                   .filter((task) => task.status === lane)
                   .map((task) => (
-                    <TaskListCard key={task.id} task={task} compact />
+                    <TaskListCard
+                      key={task.id}
+                      task={task}
+                      users={users}
+                      compact
+                      statusOptions={statusOptions}
+                      onStatusChange={handleStatusChange}
+                    />
                   ))}
               </div>
             ))}
@@ -120,8 +176,20 @@ export function ProjectWorkspace({ project }: { project: Project }) {
   );
 }
 
-function TaskListCard({ task, compact = false }: { task: Task; compact?: boolean }) {
-  const assignee = getUser(task.assigneeId);
+function TaskListCard({
+  task,
+  users,
+  compact = false,
+  statusOptions,
+  onStatusChange
+}: {
+  task: Task;
+  users: User[];
+  compact?: boolean;
+  statusOptions: StatusOption[];
+  onStatusChange: (taskId: string, statusId: string) => Promise<void>;
+}) {
+  const assignee = users.find((user) => user.id === task.assigneeId);
   return (
     <article className="task-card">
       <div className="task-row">
@@ -138,8 +206,25 @@ function TaskListCard({ task, compact = false }: { task: Task; compact?: boolean
       <div className="task-meta">
         <span>{assignee?.name}</span>
         <span>Due {formatDate(task.dueDate)}</span>
-        <span>{task.checklistDone}/{task.checklistTotal} checklist</span>
-        <span>{task.actualHours}/{task.estimateHours}h</span>
+        <span>
+          {task.checklistDone}/{task.checklistTotal} checklist
+        </span>
+        <span>
+          {task.actualHours}/{task.estimateHours}h
+        </span>
+      </div>
+      <div className="row" style={{ marginTop: 12, justifyContent: "space-between" }}>
+        <select
+          className="select"
+          defaultValue={statusOptions.find((item) => item.name === task.status)?.id}
+          onChange={(event) => void onStatusChange(task.id, event.target.value)}
+        >
+          {statusOptions.map((item) => (
+            <option key={item.id} value={item.id}>
+              {item.name}
+            </option>
+          ))}
+        </select>
       </div>
       <div style={{ marginTop: 12 }}>
         <ProgressBar value={task.progress} />
@@ -148,16 +233,19 @@ function TaskListCard({ task, compact = false }: { task: Task; compact?: boolean
   );
 }
 
-function TaskDetail({ task }: { task?: Task }) {
+function TaskDetail({ task, users }: { task?: Task; users: User[] }) {
   if (!task) {
     return (
       <div className="mini-card">
-        <p className="muted" style={{ margin: 0 }}>No task matched the current filter.</p>
+        <p className="muted" style={{ margin: 0 }}>
+          No task matched the current filter.
+        </p>
       </div>
     );
   }
 
-  const assignee = getUser(task.assigneeId);
+  const assignee = users.find((user) => user.id === task.assigneeId);
+
   return (
     <div className="stack-sm">
       <Card>
@@ -167,7 +255,9 @@ function TaskDetail({ task }: { task?: Task }) {
         <div className="pill-row">
           <div className="mini-card">
             <strong>Owner</strong>
-            <div className="muted" style={{ marginTop: 6 }}>{assignee?.name}</div>
+            <div className="muted" style={{ marginTop: 6 }}>
+              {assignee?.name}
+            </div>
           </div>
           <div className="mini-card">
             <strong>Schedule</strong>
@@ -183,9 +273,9 @@ function TaskDetail({ task }: { task?: Task }) {
         {task.comments.length === 0 && <p className="muted">Chưa có bình luận mới.</p>}
         {task.comments.map((comment) => (
           <div key={comment.id} className="comment-row" style={{ alignItems: "flex-start" }}>
-            <span className="avatar">{getUser(comment.authorId)?.name.slice(0, 1)}</span>
+            <span className="avatar">{users.find((user) => user.id === comment.authorId)?.name.slice(0, 1)}</span>
             <div>
-              <strong>{getUser(comment.authorId)?.name}</strong>
+              <strong>{users.find((user) => user.id === comment.authorId)?.name}</strong>
               <div className="muted">{comment.content}</div>
             </div>
           </div>
@@ -205,4 +295,3 @@ function TaskDetail({ task }: { task?: Task }) {
     </div>
   );
 }
-

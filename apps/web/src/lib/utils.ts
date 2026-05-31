@@ -9,6 +9,9 @@ export const dictionaries: Record<Locale, Record<string, string>> = {
     myTasks: "Việc của tôi",
     calendar: "Lịch",
     analytics: "Phân tích",
+    organization: "Tổ chức",
+    kpi: "KPI",
+    settings: "Cài đặt",
     search: "Tìm task, mã hoặc assignee",
     onTrack: "Đúng tiến độ",
     atRisk: "Có rủi ro",
@@ -25,6 +28,9 @@ export const dictionaries: Record<Locale, Record<string, string>> = {
     myTasks: "My tasks",
     calendar: "Calendar",
     analytics: "Analytics",
+    organization: "Organization",
+    kpi: "KPI",
+    settings: "Settings",
     search: "Search by task, code or assignee",
     onTrack: "On track",
     atRisk: "At risk",
@@ -106,4 +112,3 @@ export function sumEstimateHours(taskList: Task[]) {
 export function sumActualHours(taskList: Task[]) {
   return taskList.reduce((sum, task) => sum + task.actualHours, 0);
 }
-

@@ -10,7 +10,9 @@
     "build": "npm run build --workspace @taskflow-kpi/web",
     "start": "npm run start --workspace @taskflow-kpi/web",
     "lint": "npm run lint --workspace @taskflow-kpi/web",
-    "typecheck": "npm run typecheck --workspace @taskflow-kpi/web"
+    "typecheck": "npm run typecheck --workspace @taskflow-kpi/web",
+    "db:generate": "npm run db:generate --workspace @taskflow-kpi/web",
+    "db:push": "npm run db:push --workspace @taskflow-kpi/web",
+    "db:seed": "npm run db:seed --workspace @taskflow-kpi/web"
   }
 }
-

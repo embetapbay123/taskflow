@@ -1,0 +1,380 @@
+import "dotenv/config";
+import { PrismaClient, ProjectHealth, ProjectMemberRole, ProjectStatus, TaskPriority, TaskStatusCategory, UserRoleType, WorkflowMode, KpiDirection, KpiCalculationType, KpiFrequency, KpiAssignmentStatus } from "@prisma/client";
+
+const prisma = new PrismaClient();
+
+async function main() {
+  await prisma.kpiAssignment.deleteMany();
+  await prisma.kpi.deleteMany();
+  await prisma.kpiCategory.deleteMany();
+  await prisma.timeLog.deleteMany();
+  await prisma.taskComment.deleteMany();
+  await prisma.taskDependency.deleteMany();
+  await prisma.task.deleteMany();
+  await prisma.taskStatus.deleteMany();
+  await prisma.projectMember.deleteMany();
+  await prisma.project.deleteMany();
+  await prisma.userRole.deleteMany();
+  await prisma.user.deleteMany();
+  await prisma.department.deleteMany();
+  await prisma.organization.deleteMany();
+
+  const organization = await prisma.organization.create({
+    data: {
+      name: "TaskFlow KPI Demo",
+      slug: "taskflow-kpi-demo",
+      timezone: "Asia/Ho_Chi_Minh",
+      locale: "vi",
+      plan: "enterprise-trial"
+    }
+  });
+
+  const departments = await Promise.all([
+    prisma.department.create({
+      data: { orgId: organization.id, name: "Product", code: "PROD", description: "Product strategy and delivery" }
+    }),
+    prisma.department.create({
+      data: { orgId: organization.id, name: "Engineering", code: "ENG", description: "Platform and application delivery" }
+    }),
+    prisma.department.create({
+      data: { orgId: organization.id, name: "People", code: "HR", description: "Performance and people operations" }
+    }),
+    prisma.department.create({
+      data: { orgId: organization.id, name: "Operations", code: "OPS", description: "Execution and workflow enablement" }
+    })
+  ]);
+
+  const byCode = Object.fromEntries(departments.map((item) => [item.code, item]));
+
+  const users = await Promise.all([
+    prisma.user.create({
+      data: {
+        orgId: organization.id,
+        departmentId: byCode.OPS.id,
+        email: "minh.anh@taskflow.local",
+        fullName: "Minh Anh",
+        displayName: "Minh Anh",
+        position: "Org Admin",
+        level: "Manager"
+      }
+    }),
+    prisma.user.create({
+      data: {
+        orgId: organization.id,
+        departmentId: byCode.PROD.id,
+        email: "thanh.son@taskflow.local",
+        fullName: "Thanh Son",
+        displayName: "Thanh Son",
+        position: "Product Manager",
+        level: "Lead"
+      }
+    }),
+    prisma.user.create({
+      data: {
+        orgId: organization.id,
+        departmentId: byCode.ENG.id,
+        email: "ngoc.ha@taskflow.local",
+        fullName: "Ngoc Ha",
+        displayName: "Ngoc Ha",
+        position: "Team Leader",
+        level: "Lead"
+      }
+    }),
+    prisma.user.create({
+      data: {
+        orgId: organization.id,
+        departmentId: byCode.ENG.id,
+        email: "le.quan@taskflow.local",
+        fullName: "Le Quan",
+        displayName: "Le Quan",
+        position: "Frontend Engineer",
+        level: "Senior"
+      }
+    }),
+    prisma.user.create({
+      data: {
+        orgId: organization.id,
+        departmentId: byCode.HR.id,
+        email: "yen.nhi@taskflow.local",
+        fullName: "Yen Nhi",
+        displayName: "Yen Nhi",
+        position: "HR Manager",
+        level: "Manager"
+      }
+    })
+  ]);
+
+  const [minhAnh, thanhSon, ngocHa, leQuan, yenNhi] = users;
+
+  await prisma.userRole.createMany({
+    data: [
+      { userId: minhAnh.id, role: UserRoleType.ORG_ADMIN, scope: "org", scopeId: organization.id },
+      { userId: thanhSon.id, role: UserRoleType.MANAGER, scope: "department", scopeId: byCode.PROD.id },
+      { userId: ngocHa.id, role: UserRoleType.LEADER, scope: "department", scopeId: byCode.ENG.id },
+      { userId: leQuan.id, role: UserRoleType.EMPLOYEE, scope: "org", scopeId: organization.id },
+      { userId: yenNhi.id, role: UserRoleType.HR_MANAGER, scope: "department", scopeId: byCode.HR.id }
+    ]
+  });
+
+  const projects = await Promise.all([
+    prisma.project.create({
+      data: {
+        orgId: organization.id,
+        departmentId: byCode.PROD.id,
+        name: "TaskFlow KPI MVP",
+        description: "Phase 1 task management delivery on top of Next.js and Prisma.",
+        color: "#0d6b63",
+        ownerId: thanhSon.id,
+        status: ProjectStatus.ACTIVE,
+        workflowMode: WorkflowMode.KANBAN,
+        health: ProjectHealth.ON_TRACK,
+        progress: 72,
+        objective: "Ra mat Phase 1 task management voi dashboard, list, board va my tasks."
+      }
+    }),
+    prisma.project.create({
+      data: {
+        orgId: organization.id,
+        departmentId: byCode.HR.id,
+        name: "KPI Rollout Q3",
+        description: "KPI setup and approval workflow for organization rollout.",
+        color: "#ef8f45",
+        ownerId: yenNhi.id,
+        status: ProjectStatus.ACTIVE,
+        workflowMode: WorkflowMode.WATERFALL,
+        health: ProjectHealth.AT_RISK,
+        progress: 41,
+        objective: "Chuan hoa KPI categories va approval flow cho toan cong ty."
+      }
+    }),
+    prisma.project.create({
+      data: {
+        orgId: organization.id,
+        departmentId: byCode.OPS.id,
+        name: "Sales Ops Automation",
+        description: "Automation recipes and SLA tracking for operational teams.",
+        color: "#3f7db2",
+        ownerId: minhAnh.id,
+        status: ProjectStatus.ACTIVE,
+        workflowMode: WorkflowMode.KANBAN,
+        health: ProjectHealth.ON_TRACK,
+        progress: 56,
+        objective: "Tu dong nhac viec SLA va tong hop weekly workload."
+      }
+    })
+  ]);
+
+  for (const project of projects) {
+    await prisma.projectMember.createMany({
+      data: [
+        { projectId: project.id, userId: project.ownerId, role: ProjectMemberRole.OWNER },
+        { projectId: project.id, userId: ngocHa.id, role: ProjectMemberRole.ADMIN },
+        { projectId: project.id, userId: leQuan.id, role: ProjectMemberRole.MEMBER }
+      ]
+    });
+
+    await prisma.taskStatus.createMany({
+      data: [
+        { projectId: project.id, name: "Backlog", color: "#3f7db2", category: TaskStatusCategory.TODO, orderIndex: 0, isDefault: true },
+        { projectId: project.id, name: "In Progress", color: "#ef8f45", category: TaskStatusCategory.IN_PROGRESS, orderIndex: 1 },
+        { projectId: project.id, name: "Review", color: "#c58c2b", category: TaskStatusCategory.REVIEW, orderIndex: 2 },
+        { projectId: project.id, name: "Done", color: "#3b8f63", category: TaskStatusCategory.DONE, orderIndex: 3, isDone: true }
+      ]
+    });
+  }
+
+  const mvpProject = projects[0];
+  const statuses = await prisma.taskStatus.findMany({
+    where: { projectId: mvpProject.id },
+    orderBy: { orderIndex: "asc" }
+  });
+  const statusByName = Object.fromEntries(statuses.map((item) => [item.name, item]));
+
+  const task1 = await prisma.task.create({
+    data: {
+      orgId: organization.id,
+      projectId: mvpProject.id,
+      statusId: statusByName.Done.id,
+      title: "Thiet ke navigation shell cho web app",
+      description: "Dung sidebar, topbar va route framing cho dashboard, projects, my tasks va calendar.",
+      priority: TaskPriority.HIGH,
+      assigneeId: ngocHa.id,
+      reporterId: thanhSon.id,
+      estimateHours: 10,
+      actualHours: 9,
+      progress: 100,
+      checklistDone: 6,
+      checklistTotal: 6,
+      tags: JSON.stringify(["Foundation", "UI"])
+    }
+  });
+
+  const task2 = await prisma.task.create({
+    data: {
+      orgId: organization.id,
+      projectId: mvpProject.id,
+      statusId: statusByName["In Progress"].id,
+      title: "Task list voi filter va priority tags",
+      description: "Tao list view voi filter theo status, priority, assignee va search title/code.",
+      priority: TaskPriority.URGENT,
+      assigneeId: leQuan.id,
+      reporterId: thanhSon.id,
+      estimateHours: 16,
+      actualHours: 11,
+      progress: 68,
+      checklistDone: 4,
+      checklistTotal: 6,
+      tags: JSON.stringify(["MVP", "List View"])
+    }
+  });
+
+  const task3 = await prisma.task.create({
+    data: {
+      orgId: organization.id,
+      projectId: mvpProject.id,
+      statusId: statusByName.Review.id,
+      title: "Kanban board cho project workspace",
+      description: "Hien thi task theo status board de truong nhom thay bottleneck ngay trong ngay.",
+      priority: TaskPriority.HIGH,
+      assigneeId: ngocHa.id,
+      reporterId: thanhSon.id,
+      estimateHours: 12,
+      actualHours: 8,
+      progress: 84,
+      checklistDone: 5,
+      checklistTotal: 6,
+      tags: JSON.stringify(["Board", "Collaboration"])
+    }
+  });
+
+  const task4 = await prisma.task.create({
+    data: {
+      orgId: organization.id,
+      projectId: mvpProject.id,
+      statusId: statusByName.Backlog.id,
+      title: "My Tasks dashboard theo owner",
+      description: "Tong hop task ca nhan, overdue, focus list va planned work cho tuan toi.",
+      priority: TaskPriority.NORMAL,
+      assigneeId: leQuan.id,
+      reporterId: thanhSon.id,
+      estimateHours: 14,
+      actualHours: 0,
+      progress: 0,
+      checklistDone: 0,
+      checklistTotal: 5,
+      tags: JSON.stringify(["My Tasks", "Dashboard"])
+    }
+  });
+
+  await prisma.taskDependency.createMany({
+    data: [
+      { taskId: task2.id, dependsOnTaskId: task1.id },
+      { taskId: task3.id, dependsOnTaskId: task1.id },
+      { taskId: task4.id, dependsOnTaskId: task2.id },
+      { taskId: task4.id, dependsOnTaskId: task3.id }
+    ]
+  });
+
+  await prisma.taskComment.createMany({
+    data: [
+      { taskId: task2.id, userId: ngocHa.id, content: "@Le Quan them quick filters cho overdue va blocked nhe." },
+      { taskId: task2.id, userId: leQuan.id, content: "Da co search theo title va task code, dang chinh responsive." },
+      { taskId: task3.id, userId: thanhSon.id, content: "Board column nen show WIP count de nhin workload." }
+    ]
+  });
+
+  await prisma.timeLog.createMany({
+    data: [
+      { taskId: task2.id, userId: leQuan.id, hours: 4, loggedDate: new Date("2026-05-29") },
+      { taskId: task2.id, userId: leQuan.id, hours: 3, loggedDate: new Date("2026-05-30") },
+      { taskId: task3.id, userId: ngocHa.id, hours: 5, loggedDate: new Date("2026-05-30") }
+    ]
+  });
+
+  const deliveryCategory = await prisma.kpiCategory.create({
+    data: {
+      orgId: organization.id,
+      name: "Delivery",
+      color: "#0d6b63"
+    }
+  });
+
+  const adoptionCategory = await prisma.kpiCategory.create({
+    data: {
+      orgId: organization.id,
+      name: "People Performance",
+      color: "#ef8f45"
+    }
+  });
+
+  const releaseKpi = await prisma.kpi.create({
+    data: {
+      orgId: organization.id,
+      categoryId: deliveryCategory.id,
+      name: "On-time sprint delivery",
+      description: "Ti le cong viec sprint hoan thanh dung han.",
+      unit: "%",
+      unitSymbol: "%",
+      direction: KpiDirection.HIGHER,
+      calculationType: KpiCalculationType.TASK_COUNT,
+      updateFrequency: KpiFrequency.WEEKLY,
+      ownerId: thanhSon.id,
+      departmentId: byCode.PROD.id,
+      weight: 35
+    }
+  });
+
+  const reviewKpi = await prisma.kpi.create({
+    data: {
+      orgId: organization.id,
+      categoryId: adoptionCategory.id,
+      name: "KPI check-in completion",
+      description: "Ty le nhan vien hoan tat check-in KPI theo chu ky.",
+      unit: "%",
+      unitSymbol: "%",
+      direction: KpiDirection.HIGHER,
+      calculationType: KpiCalculationType.MANUAL,
+      updateFrequency: KpiFrequency.MONTHLY,
+      ownerId: yenNhi.id,
+      departmentId: byCode.HR.id,
+      weight: 25
+    }
+  });
+
+  await prisma.kpiAssignment.createMany({
+    data: [
+      {
+        kpiId: releaseKpi.id,
+        ownerId: leQuan.id,
+        approverId: ngocHa.id,
+        periodLabel: "2026-W23",
+        targetValue: 90,
+        currentValue: 76,
+        score: 84,
+        weight: 35,
+        status: KpiAssignmentStatus.ACTIVE
+      },
+      {
+        kpiId: reviewKpi.id,
+        ownerId: yenNhi.id,
+        approverId: minhAnh.id,
+        periodLabel: "2026-Q3",
+        targetValue: 95,
+        currentValue: 41,
+        score: 43,
+        weight: 25,
+        status: KpiAssignmentStatus.PENDING_APPROVAL
+      }
+    ]
+  });
+}
+
+main()
+  .then(async () => {
+    await prisma.$disconnect();
+  })
+  .catch(async (error) => {
+    console.error(error);
+    await prisma.$disconnect();
+    process.exit(1);
+  });

@@ -1,0 +1,50 @@
+"use server";
+
+import { revalidatePath } from "next/cache";
+import { redirect } from "next/navigation";
+import { createProject, createTask } from "@/lib/repository";
+import type { Priority } from "@/lib/types";
+
+export async function createProjectAction(formData: FormData) {
+  const name = String(formData.get("name") ?? "").trim();
+  const departmentName = String(formData.get("departmentName") ?? "").trim();
+  const objective = String(formData.get("objective") ?? "").trim();
+  const ownerId = String(formData.get("ownerId") ?? "").trim();
+
+  if (!name || !departmentName || !objective || !ownerId) {
+    return;
+  }
+
+  const projectId = await createProject({ name, departmentName, objective, ownerId });
+  revalidatePath("/");
+  revalidatePath("/projects");
+  redirect(`/projects/${projectId}`);
+}
+
+export async function createTaskAction(formData: FormData) {
+  const projectId = String(formData.get("projectId") ?? "").trim();
+  const title = String(formData.get("title") ?? "").trim();
+  const description = String(formData.get("description") ?? "").trim();
+  const assigneeId = String(formData.get("assigneeId") ?? "").trim();
+  const priority = String(formData.get("priority") ?? "Normal").trim() as Priority;
+  const estimateHours = Number(formData.get("estimateHours") ?? 0);
+
+  if (!projectId || !title || !assigneeId) {
+    return;
+  }
+
+  await createTask({
+    projectId,
+    title,
+    description,
+    assigneeId,
+    priority,
+    estimateHours: Number.isFinite(estimateHours) ? estimateHours : 0
+  });
+
+  revalidatePath("/");
+  revalidatePath("/projects");
+  revalidatePath(`/projects/${projectId}`);
+  revalidatePath("/my-tasks");
+}
+

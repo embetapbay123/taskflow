@@ -1,10 +1,11 @@
 import { Topbar } from "@/components/topbar";
 import { Card, PriorityBadge, ProgressBar, StatusBadge } from "@/components/ui";
-import { currentUser } from "@/lib/mock-data";
-import { formatDate, getMyTasks, getProject } from "@/lib/utils";
+import { getCurrentUser, getProjects, getTasks } from "@/lib/repository";
+import { formatDate } from "@/lib/utils";
 
-export default function MyTasksPage() {
-  const myTasks = getMyTasks();
+export default async function MyTasksPage() {
+  const [currentUser, projects, tasks] = await Promise.all([getCurrentUser(), getProjects(), getTasks()]);
+  const myTasks = tasks.filter((task) => task.assigneeId === currentUser.id);
 
   return (
     <>
@@ -49,9 +50,11 @@ export default function MyTasksPage() {
                 <div className="icon-badge">{task.progress}%</div>
               </div>
               <div className="task-meta">
-                <span>{getProject(task.projectId)?.name}</span>
+                <span>{projects.find((project) => project.id === task.projectId)?.name}</span>
                 <span>Due {formatDate(task.dueDate)}</span>
-                <span>{task.actualHours}/{task.estimateHours}h</span>
+                <span>
+                  {task.actualHours}/{task.estimateHours}h
+                </span>
               </div>
               <div style={{ marginTop: 12 }}>
                 <ProgressBar value={task.progress} />

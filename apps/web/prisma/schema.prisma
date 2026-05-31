@@ -1,0 +1,366 @@
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "sqlite"
+  url      = env("DATABASE_URL")
+}
+
+enum UserRoleType {
+  SUPER_ADMIN
+  ORG_ADMIN
+  DIRECTOR
+  MANAGER
+  LEADER
+  EMPLOYEE
+  HR_MANAGER
+}
+
+enum ProjectHealth {
+  ON_TRACK
+  AT_RISK
+  OFF_TRACK
+}
+
+enum ProjectStatus {
+  ACTIVE
+  ARCHIVED
+  COMPLETED
+}
+
+enum WorkflowMode {
+  SCRUM
+  KANBAN
+  WATERFALL
+}
+
+enum ProjectMemberRole {
+  OWNER
+  ADMIN
+  MEMBER
+  VIEWER
+}
+
+enum TaskStatusCategory {
+  TODO
+  IN_PROGRESS
+  REVIEW
+  DONE
+}
+
+enum TaskPriority {
+  URGENT
+  HIGH
+  NORMAL
+  LOW
+}
+
+enum TaskDependencyType {
+  BLOCKED_BY
+  RELATES_TO
+  DUPLICATES
+}
+
+enum KpiDirection {
+  HIGHER
+  LOWER
+}
+
+enum KpiCalculationType {
+  MANUAL
+  FORMULA
+  API
+  TASK_COUNT
+}
+
+enum KpiFrequency {
+  DAILY
+  WEEKLY
+  MONTHLY
+  QUARTERLY
+}
+
+enum KpiAssignmentStatus {
+  DRAFT
+  PENDING_APPROVAL
+  ACTIVE
+  COMPLETED
+}
+
+model Organization {
+  id          String       @id @default(cuid())
+  name        String
+  slug        String       @unique
+  logoUrl     String?
+  timezone    String       @default("Asia/Ho_Chi_Minh")
+  locale      String       @default("vi")
+  plan        String       @default("pro")
+  settings    String?
+  createdAt   DateTime     @default(now())
+  updatedAt   DateTime     @updatedAt
+  departments Department[]
+  users       User[]
+  projects    Project[]
+  kpiCategories KpiCategory[]
+  kpis        Kpi[]
+  tasks       Task[]
+}
+
+model Department {
+  id          String       @id @default(cuid())
+  orgId       String
+  parentId    String?
+  name        String
+  code        String?
+  description String?
+  orderIndex  Int          @default(0)
+  createdAt   DateTime     @default(now())
+  updatedAt   DateTime     @updatedAt
+  organization Organization @relation(fields: [orgId], references: [id], onDelete: Cascade)
+  parent      Department?   @relation("DepartmentHierarchy", fields: [parentId], references: [id])
+  children    Department[]  @relation("DepartmentHierarchy")
+  users       User[]
+  projects    Project[]
+  headUserId  String?
+  headUser    User?         @relation("DepartmentHead", fields: [headUserId], references: [id])
+  kpis        Kpi[]
+}
+
+model User {
+  id            String        @id @default(cuid())
+  orgId         String
+  departmentId  String?
+  email         String        @unique
+  passwordHash  String?
+  fullName      String
+  displayName   String?
+  avatarUrl     String?
+  phone         String?
+  employeeCode  String?
+  position      String?
+  level         String?
+  managerId     String?
+  hireDate      DateTime?
+  baseSalary    Float?
+  status        String        @default("active")
+  settings      String?
+  createdAt     DateTime      @default(now())
+  updatedAt     DateTime      @updatedAt
+  organization  Organization  @relation(fields: [orgId], references: [id], onDelete: Cascade)
+  department    Department?   @relation(fields: [departmentId], references: [id])
+  manager       User?         @relation("UserManager", fields: [managerId], references: [id])
+  reports       User[]        @relation("UserManager")
+  roles         UserRole[]
+  ownedProjects Project[]     @relation("ProjectOwner")
+  memberships   ProjectMember[]
+  assignedTasks Task[]        @relation("TaskAssignee")
+  reportedTasks Task[]        @relation("TaskReporter")
+  comments      TaskComment[]
+  timeLogs      TimeLog[]
+  kpisOwned     Kpi[]         @relation("KpiOwner")
+  kpiAssignments KpiAssignment[] @relation("KpiAssignmentOwner")
+  approvals     KpiAssignment[] @relation("KpiAssignmentApprover")
+  leadingDepartments Department[] @relation("DepartmentHead")
+}
+
+model UserRole {
+  id        String       @id @default(cuid())
+  userId    String
+  role      UserRoleType
+  scope     String?
+  scopeId   String?
+  createdAt DateTime     @default(now())
+  user      User         @relation(fields: [userId], references: [id], onDelete: Cascade)
+}
+
+model Project {
+  id           String         @id @default(cuid())
+  orgId        String
+  departmentId String?
+  name         String
+  description  String?
+  color        String?
+  icon         String?
+  ownerId      String
+  status       ProjectStatus  @default(ACTIVE)
+  visibility   String         @default("internal")
+  startDate    DateTime?
+  endDate      DateTime?
+  budget       Float?
+  workflowMode WorkflowMode   @default(KANBAN)
+  health       ProjectHealth  @default(ON_TRACK)
+  progress     Int            @default(0)
+  objective    String?
+  settings     String?
+  createdAt    DateTime       @default(now())
+  updatedAt    DateTime       @updatedAt
+  organization Organization   @relation(fields: [orgId], references: [id], onDelete: Cascade)
+  department   Department?    @relation(fields: [departmentId], references: [id])
+  owner        User           @relation("ProjectOwner", fields: [ownerId], references: [id])
+  members      ProjectMember[]
+  statuses     TaskStatus[]
+  tasks        Task[]
+}
+
+model ProjectMember {
+  id         String            @id @default(cuid())
+  projectId  String
+  userId     String
+  role       ProjectMemberRole @default(MEMBER)
+  createdAt  DateTime          @default(now())
+  project    Project           @relation(fields: [projectId], references: [id], onDelete: Cascade)
+  user       User              @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@unique([projectId, userId])
+}
+
+model TaskStatus {
+  id          String             @id @default(cuid())
+  projectId   String
+  name        String
+  color       String?
+  icon        String?
+  category    TaskStatusCategory
+  orderIndex  Int                @default(0)
+  isDefault   Boolean            @default(false)
+  isDone      Boolean            @default(false)
+  createdAt   DateTime           @default(now())
+  project     Project            @relation(fields: [projectId], references: [id], onDelete: Cascade)
+  tasks       Task[]
+}
+
+model Task {
+  id             String            @id @default(cuid())
+  orgId          String
+  projectId      String
+  parentTaskId   String?
+  statusId       String
+  title          String
+  description    String?
+  priority       TaskPriority      @default(NORMAL)
+  assigneeId     String?
+  reporterId     String
+  startDate      DateTime?
+  dueDate        DateTime?
+  completedAt    DateTime?
+  estimateHours  Float?
+  actualHours    Float?
+  storyPoints    Int?
+  orderIndex     Float?
+  tags           String?
+  customFields   String?
+  progress       Int               @default(0)
+  checklistDone  Int               @default(0)
+  checklistTotal Int               @default(0)
+  recurring      Boolean           @default(false)
+  isArchived     Boolean           @default(false)
+  createdAt      DateTime          @default(now())
+  updatedAt      DateTime          @updatedAt
+  organization   Organization      @relation(fields: [orgId], references: [id], onDelete: Cascade)
+  project        Project           @relation(fields: [projectId], references: [id], onDelete: Cascade)
+  parentTask     Task?             @relation("TaskSubtasks", fields: [parentTaskId], references: [id])
+  subtasks       Task[]            @relation("TaskSubtasks")
+  status         TaskStatus        @relation(fields: [statusId], references: [id])
+  assignee       User?             @relation("TaskAssignee", fields: [assigneeId], references: [id])
+  reporter       User              @relation("TaskReporter", fields: [reporterId], references: [id])
+  comments       TaskComment[]
+  timeLogs       TimeLog[]
+  outgoingDependencies TaskDependency[] @relation("TaskDependencyTask")
+  incomingDependencies TaskDependency[] @relation("TaskDependencyDependsOn")
+}
+
+model TaskDependency {
+  id              String             @id @default(cuid())
+  taskId          String
+  dependsOnTaskId String
+  type            TaskDependencyType @default(BLOCKED_BY)
+  createdAt       DateTime           @default(now())
+  task            Task               @relation("TaskDependencyTask", fields: [taskId], references: [id], onDelete: Cascade)
+  dependsOnTask   Task               @relation("TaskDependencyDependsOn", fields: [dependsOnTaskId], references: [id], onDelete: Cascade)
+}
+
+model TaskComment {
+  id         String      @id @default(cuid())
+  taskId     String
+  userId     String
+  parentId   String?
+  content    String
+  isEdited   Boolean     @default(false)
+  createdAt  DateTime    @default(now())
+  updatedAt  DateTime    @updatedAt
+  task       Task        @relation(fields: [taskId], references: [id], onDelete: Cascade)
+  user       User        @relation(fields: [userId], references: [id], onDelete: Cascade)
+  parent     TaskComment? @relation("CommentThread", fields: [parentId], references: [id])
+  replies    TaskComment[] @relation("CommentThread")
+}
+
+model TimeLog {
+  id          String    @id @default(cuid())
+  taskId      String
+  userId      String
+  hours       Float
+  description String?
+  loggedDate  DateTime
+  isBillable  Boolean   @default(false)
+  createdAt   DateTime  @default(now())
+  task        Task      @relation(fields: [taskId], references: [id], onDelete: Cascade)
+  user        User      @relation(fields: [userId], references: [id], onDelete: Cascade)
+}
+
+model KpiCategory {
+  id       String        @id @default(cuid())
+  orgId    String
+  name     String
+  color    String?
+  org      Organization  @relation(fields: [orgId], references: [id], onDelete: Cascade)
+  kpis     Kpi[]
+}
+
+model Kpi {
+  id                String              @id @default(cuid())
+  orgId             String
+  categoryId        String?
+  name              String
+  description       String?
+  unit              String?
+  unitSymbol        String?
+  direction         KpiDirection        @default(HIGHER)
+  calculationType   KpiCalculationType  @default(MANUAL)
+  formula           String?
+  updateFrequency   KpiFrequency        @default(MONTHLY)
+  ownerId           String?
+  departmentId      String?
+  parentKpiId       String?
+  weight            Float?
+  isTemplate        Boolean             @default(false)
+  isActive          Boolean             @default(true)
+  createdAt         DateTime            @default(now())
+  updatedAt         DateTime            @updatedAt
+  org               Organization        @relation(fields: [orgId], references: [id], onDelete: Cascade)
+  category          KpiCategory?        @relation(fields: [categoryId], references: [id])
+  owner             User?               @relation("KpiOwner", fields: [ownerId], references: [id])
+  department        Department?         @relation(fields: [departmentId], references: [id])
+  parentKpi         Kpi?                @relation("KpiHierarchy", fields: [parentKpiId], references: [id])
+  childKpis         Kpi[]               @relation("KpiHierarchy")
+  assignments       KpiAssignment[]
+}
+
+model KpiAssignment {
+  id             String               @id @default(cuid())
+  kpiId          String
+  ownerId        String
+  approverId     String?
+  periodLabel    String
+  targetValue    Float
+  currentValue   Float                @default(0)
+  score          Float                @default(0)
+  weight         Float                @default(0)
+  status         KpiAssignmentStatus  @default(DRAFT)
+  createdAt      DateTime             @default(now())
+  updatedAt      DateTime             @updatedAt
+  kpi            Kpi                  @relation(fields: [kpiId], references: [id], onDelete: Cascade)
+  owner          User                 @relation("KpiAssignmentOwner", fields: [ownerId], references: [id], onDelete: Cascade)
+  approver       User?                @relation("KpiAssignmentApprover", fields: [approverId], references: [id])
+}
+

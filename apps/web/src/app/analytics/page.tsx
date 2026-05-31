@@ -1,8 +1,9 @@
 import { Topbar } from "@/components/topbar";
 import { Card, ProgressBar, SectionTitle } from "@/components/ui";
-import { projects, tasks } from "@/lib/mock-data";
+import { getDashboardData } from "@/lib/repository";
 
-export default function AnalyticsPage() {
+export default async function AnalyticsPage() {
+  const { projects, tasks, kpiSummary } = await getDashboardData();
   const done = tasks.filter((task) => task.status === "Done").length;
   const review = tasks.filter((task) => task.status === "Review").length;
   const inProgress = tasks.filter((task) => task.status === "In Progress").length;
@@ -11,7 +12,7 @@ export default function AnalyticsPage() {
     <>
       <Topbar
         title="Phân tích thực thi"
-        subtitle="Dashboard tổng hợp theo tinh thần transparency của plan, ưu tiên số liệu vận hành task trước khi nối KPI formula engine."
+        subtitle="Dashboard tổng hợp theo tinh thần transparency của plan, giờ đã có cả KPI summary và dữ liệu task thật."
       />
       <div className="page-grid">
         <Card>
@@ -20,22 +21,30 @@ export default function AnalyticsPage() {
             <div className="mini-card">
               <div className="section-kicker">Done</div>
               <div className="metric-value">{done}</div>
-              <ProgressBar value={(done / tasks.length) * 100} />
+              <ProgressBar value={(done / Math.max(tasks.length, 1)) * 100} />
             </div>
             <div className="mini-card">
               <div className="section-kicker">Review</div>
               <div className="metric-value">{review}</div>
-              <ProgressBar value={(review / tasks.length) * 100} />
+              <ProgressBar value={(review / Math.max(tasks.length, 1)) * 100} />
             </div>
             <div className="mini-card">
               <div className="section-kicker">In progress</div>
               <div className="metric-value">{inProgress}</div>
-              <ProgressBar value={(inProgress / tasks.length) * 100} />
+              <ProgressBar value={(inProgress / Math.max(tasks.length, 1)) * 100} />
             </div>
           </div>
         </Card>
         <Card>
           <SectionTitle>Project health</SectionTitle>
+          <div className="mini-card" style={{ marginBottom: 16 }}>
+            <strong>KPI summary</strong>
+            <div className="task-meta" style={{ marginTop: 8 }}>
+              <span>Active assignments {kpiSummary.activeAssignments}</span>
+              <span>Average score {kpiSummary.averageScore}</span>
+              <span>Pending approvals {kpiSummary.pendingApprovals}</span>
+            </div>
+          </div>
           {projects.map((project) => (
             <div key={project.id} className="task-card">
               <div className="row">
@@ -51,3 +60,4 @@ export default function AnalyticsPage() {
     </>
   );
 }
+

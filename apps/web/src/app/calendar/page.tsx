@@ -1,6 +1,6 @@
 import { Topbar } from "@/components/topbar";
 import { Card } from "@/components/ui";
-import { tasks } from "@/lib/mock-data";
+import { getTasks } from "@/lib/repository";
 import { formatDate } from "@/lib/utils";
 
 const week = [
@@ -13,12 +13,14 @@ const week = [
   { day: "Sun", date: "2026-06-07" }
 ];
 
-export default function CalendarPage() {
+export default async function CalendarPage() {
+  const tasks = await getTasks();
+
   return (
     <>
       <Topbar
         title="Lịch công việc"
-        subtitle="Calendar view đơn giản cho Phase 1, đủ để nhìn các due date chính trước khi nâng cấp sang drag-and-drop scheduling."
+        subtitle="Calendar view Phase 1 đã nối dữ liệu thật, đủ để nhìn deadline chính trước khi nâng cấp scheduling sâu hơn."
       />
       <Card>
         <div className="calendar-grid">
@@ -29,7 +31,11 @@ export default function CalendarPage() {
                 <div className="calendar-day">
                   {item.day} · {formatDate(item.date)}
                 </div>
-                {dayTasks.length === 0 && <p className="muted" style={{ margin: 0 }}>Không có deadline</p>}
+                {dayTasks.length === 0 && (
+                  <p className="muted" style={{ margin: 0 }}>
+                    Không có deadline
+                  </p>
+                )}
                 {dayTasks.map((task) => (
                   <div key={task.id} className="mini-card">
                     <strong>{task.code}</strong>

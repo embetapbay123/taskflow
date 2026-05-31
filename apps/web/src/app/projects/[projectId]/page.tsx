@@ -1,8 +1,9 @@
+import { createTaskAction } from "@/app/actions";
 import { notFound } from "next/navigation";
 import { ProjectWorkspace } from "@/components/project-workspace";
 import { Topbar } from "@/components/topbar";
 import { Card, ProgressBar } from "@/components/ui";
-import { getProject, getTasksByProject, getUser } from "@/lib/utils";
+import { getProjectById, getTaskStatusOptions, getTasks, getUsers } from "@/lib/repository";
 
 export default async function ProjectDetailPage({
   params
@@ -10,21 +11,22 @@ export default async function ProjectDetailPage({
   params: Promise<{ projectId: string }>;
 }) {
   const { projectId } = await params;
-  const project = getProject(projectId);
+  const project = await getProjectById(projectId);
 
   if (!project) {
     notFound();
   }
 
-  const owner = getUser(project.ownerId);
-  const projectTasks = getTasksByProject(project.id);
+  const [users, projectTasks, statusOptions] = await Promise.all([
+    getUsers(),
+    getTasks(project.id),
+    getTaskStatusOptions(project.id)
+  ]);
+  const owner = users.find((user) => user.id === project.ownerId);
 
   return (
     <>
-      <Topbar
-        title={project.name}
-        subtitle={project.objective}
-      />
+      <Topbar title={project.name} subtitle={project.objective} />
 
       <div className="page-grid">
         <Card>
@@ -51,7 +53,38 @@ export default async function ProjectDetailPage({
           </div>
         </Card>
 
-        <ProjectWorkspace project={project} />
+        <Card>
+          <div className="toolbar">
+            <div>
+              <div className="section-kicker">Create task</div>
+              <h3 style={{ margin: "8px 0" }}>Thêm task mới vào dự án</h3>
+            </div>
+          </div>
+          <form action={createTaskAction} className="project-grid">
+            <input type="hidden" name="projectId" value={project.id} />
+            <input className="input" name="title" placeholder="Tên task" />
+            <input className="input" name="description" placeholder="Mô tả ngắn" />
+            <select className="select" name="assigneeId" defaultValue={users[0]?.id}>
+              {users.map((user) => (
+                <option key={user.id} value={user.id}>
+                  {user.name} · {user.department}
+                </option>
+              ))}
+            </select>
+            <select className="select" name="priority" defaultValue="Normal">
+              <option value="Urgent">Urgent</option>
+              <option value="High">High</option>
+              <option value="Normal">Normal</option>
+              <option value="Low">Low</option>
+            </select>
+            <input className="input" type="number" name="estimateHours" placeholder="Estimate giờ" defaultValue={8} />
+            <button className="button" type="submit">
+              Tạo task
+            </button>
+          </form>
+        </Card>
+
+        <ProjectWorkspace project={project} tasks={projectTasks} users={users} statusOptions={statusOptions} />
       </div>
     </>
   );
