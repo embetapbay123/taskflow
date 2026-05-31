@@ -7,6 +7,7 @@ coverage
 *.log
 *.tsbuildinfo
 .env
+.env.postgres
 *.db
 *.db-journal
 .DS_Store

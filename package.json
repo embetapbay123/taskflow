@@ -16,7 +16,11 @@
     "db:generate": "npm run db:generate --workspace @taskflow-kpi/web",
     "db:push": "npm run db:push --workspace @taskflow-kpi/web",
     "db:seed": "npm run db:seed --workspace @taskflow-kpi/web",
+    "db:validate:pg": "node scripts/run-prisma-enterprise.mjs validate",
+    "db:push:pg": "node scripts/run-prisma-enterprise.mjs push",
+    "db:seed:pg": "node scripts/run-prisma-enterprise.mjs seed",
     "docker:dev": "docker compose up --build",
-    "docker:down": "docker compose down"
+    "docker:down": "docker compose down",
+    "docker:enterprise": "docker compose -f docker-compose.yml -f docker-compose.enterprise.yml up --build"
   }
 }
