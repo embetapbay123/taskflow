@@ -11,6 +11,9 @@ import {
   NotificationStatus,
   NotificationType,
   ProjectHealth,
+  ReportExportFormat,
+  ReportExportStatus,
+  ReportExportType,
   TaskDependencyType,
   TaskPriority,
   TaskStatusCategory,
@@ -201,6 +204,62 @@ type ReportsOverview = {
     bonusAmount: number;
     cycleName: string;
   }[];
+  exports: {
+    id: string;
+    type: string;
+    format: string;
+    status: string;
+    fileName: string;
+    createdAt: string;
+    completedAt: string | null;
+    requestedByName: string;
+  }[];
+};
+
+type SearchOverview = {
+  currentUser: User;
+  query: string;
+  counts: {
+    projects: number;
+    tasks: number;
+    documents: number;
+    kpis: number;
+    objectives: number;
+    users: number;
+  };
+  projects: {
+    id: string;
+    name: string;
+    objective: string;
+  }[];
+  tasks: {
+    id: string;
+    title: string;
+    code: string;
+    projectId: string;
+    status: string;
+  }[];
+  documents: {
+    id: string;
+    title: string;
+    projectId: string;
+    status: string;
+  }[];
+  kpis: {
+    id: string;
+    name: string;
+    updateFrequency: string;
+  }[];
+  objectives: {
+    id: string;
+    title: string;
+    status: string;
+  }[];
+  users: {
+    id: string;
+    name: string;
+    department: string;
+  }[];
 };
 
 type NotificationOverview = {
@@ -363,6 +422,27 @@ function safeParseJson<T>(value: string | null | undefined, fallback: T): T {
   } catch {
     return fallback;
   }
+}
+
+function escapeCsvValue(value: string | number) {
+  const stringValue = String(value ?? "");
+  if (stringValue.includes(",") || stringValue.includes("\"") || stringValue.includes("\n")) {
+    return `"${stringValue.replaceAll("\"", "\"\"")}"`;
+  }
+  return stringValue;
+}
+
+function toCsv(rows: Record<string, string | number>[]) {
+  if (rows.length === 0) {
+    return "";
+  }
+
+  const headers = Object.keys(rows[0]);
+  const lines = [
+    headers.join(","),
+    ...rows.map((row) => headers.map((header) => escapeCsvValue(row[header] ?? "")).join(","))
+  ];
+  return lines.join("\n");
 }
 
 function summarizeAutomationCondition(conditionConfig: string | null | undefined) {
@@ -2166,10 +2246,128 @@ export async function runAutomationRuleManually(ruleId: string) {
   }
 }
 
+export async function getSearchOverview(query: string) {
+  await ensureSeeded();
+  const currentUser = await getCurrentUser();
+  const term = query.trim();
+
+  if (!term) {
+    return {
+      currentUser,
+      query: "",
+      counts: {
+        projects: 0,
+        tasks: 0,
+        documents: 0,
+        kpis: 0,
+        objectives: 0,
+        users: 0
+      },
+      projects: [],
+      tasks: [],
+      documents: [],
+      kpis: [],
+      objectives: [],
+      users: []
+    } satisfies SearchOverview;
+  }
+
+  const [projects, tasks, documents, kpis, objectives, users] = await Promise.all([
+    prisma.project.findMany({
+      where: {
+        OR: [
+          { name: { contains: term } },
+          { objective: { contains: term } },
+          { description: { contains: term } }
+        ]
+      },
+      take: 8
+    }),
+    prisma.task.findMany({
+      where: {
+        OR: [{ title: { contains: term } }, { description: { contains: term } }]
+      },
+      include: { status: true },
+      take: 10
+    }),
+    prisma.projectDocument.findMany({
+      where: {
+        OR: [{ title: { contains: term } }, { summary: { contains: term } }, { content: { contains: term } }]
+      },
+      take: 8
+    }),
+    prisma.kpi.findMany({
+      where: {
+        OR: [{ name: { contains: term } }, { description: { contains: term } }]
+      },
+      take: 8
+    }),
+    prisma.objective.findMany({
+      where: {
+        OR: [{ title: { contains: term } }, { description: { contains: term } }]
+      },
+      take: 8
+    }),
+    prisma.user.findMany({
+      where: {
+        OR: [{ fullName: { contains: term } }, { email: { contains: term } }, { position: { contains: term } }]
+      },
+      include: { department: true },
+      take: 8
+    })
+  ]);
+
+  return {
+    currentUser,
+    query: term,
+    counts: {
+      projects: projects.length,
+      tasks: tasks.length,
+      documents: documents.length,
+      kpis: kpis.length,
+      objectives: objectives.length,
+      users: users.length
+    },
+    projects: projects.map((project) => ({
+      id: project.id,
+      name: project.name,
+      objective: project.objective ?? project.description ?? ""
+    })),
+    tasks: tasks.map((task) => ({
+      id: task.id,
+      title: task.title,
+      code: task.id.slice(-6).toUpperCase(),
+      projectId: task.projectId,
+      status: task.status.name
+    })),
+    documents: documents.map((document) => ({
+      id: document.id,
+      title: document.title,
+      projectId: document.projectId,
+      status: document.status
+    })),
+    kpis: kpis.map((kpi) => ({
+      id: kpi.id,
+      name: kpi.name,
+      updateFrequency: kpi.updateFrequency
+    })),
+    objectives: objectives.map((objective) => ({
+      id: objective.id,
+      title: objective.title,
+      status: objective.status
+    })),
+    users: users.map((user) => ({
+      id: user.id,
+      name: user.fullName,
+      department: user.department?.name ?? "General"
+    }))
+  } satisfies SearchOverview;
+}
+
 export async function getReportsOverview() {
   await ensureSeeded();
 
-  const [currentUser, tasks, projects, kpiAssignments, objectives, reviewEntries, users] = await Promise.all([
+  const [currentUser, tasks, projects, kpiAssignments, objectives, reviewEntries, users, exports] = await Promise.all([
     getCurrentUser(),
     prisma.task.findMany({
       include: {
@@ -2193,7 +2391,14 @@ export async function getReportsOverview() {
         cycle: true
       }
     }),
-    prisma.user.findMany()
+    prisma.user.findMany(),
+    prisma.reportExport.findMany({
+      include: {
+        requestedBy: true
+      },
+      orderBy: { createdAt: "desc" },
+      take: 10
+    })
   ]);
 
   const totalTasks = tasks.length;
@@ -2290,8 +2495,152 @@ export async function getReportsOverview() {
         performanceScore: entry.performanceScore,
         bonusAmount: entry.bonusAmount,
         cycleName: entry.cycle.name
-      }))
+      })),
+    exports: exports.map((item) => ({
+      id: item.id,
+      type: item.type,
+      format: item.format,
+      status: item.status,
+      fileName: item.fileName,
+      createdAt: item.createdAt.toISOString(),
+      completedAt: item.completedAt?.toISOString() ?? null,
+      requestedByName: item.requestedBy.fullName
+    }))
   } satisfies ReportsOverview;
+}
+
+export async function createReportExport(input: {
+  type: keyof typeof ReportExportType;
+  format: keyof typeof ReportExportFormat;
+}) {
+  await ensureSeeded();
+  const rawCurrentUser = await getCurrentUserRecord();
+  if (!rawCurrentUser) {
+    throw new Error("No active session.");
+  }
+
+  const exportJob = await prisma.reportExport.create({
+    data: {
+      orgId: rawCurrentUser.orgId,
+      requestedById: rawCurrentUser.id,
+      type: input.type,
+      format: input.format,
+      status: ReportExportStatus.PROCESSING,
+      fileName: `${input.type.toLowerCase()}-${new Date().toISOString().slice(0, 10)}.${input.format.toLowerCase()}`
+    }
+  });
+
+  try {
+    const overview = await getReportsOverview();
+    let payload: Record<string, string | number>[] | Record<string, unknown>;
+
+    switch (input.type) {
+      case "TASKS":
+        payload = overview.projectHealth.map((item) => ({
+          projectName: item.name,
+          progress: item.progress,
+          health: item.health
+        }));
+        break;
+      case "KPI":
+        payload = overview.kpiReport.map((item) => ({
+          ownerName: item.ownerName,
+          assignmentCount: item.assignmentCount,
+          avgScore: item.avgScore
+        }));
+        break;
+      case "OKR":
+        payload = overview.okrReport.map((item) => ({
+          ownerName: item.ownerName,
+          objectiveCount: item.objectiveCount,
+          avgProgress: item.avgProgress
+        }));
+        break;
+      case "WORKLOAD":
+        payload = overview.workload.map((item) => ({
+          userName: item.userName,
+          openTasks: item.openTasks,
+          estimateHours: item.estimateHours,
+          actualHours: item.actualHours
+        }));
+        break;
+      case "PERFORMANCE":
+        payload = overview.performanceReport.map((item) => ({
+          revieweeName: item.revieweeName,
+          performanceScore: item.performanceScore,
+          bonusAmount: item.bonusAmount,
+          cycleName: item.cycleName
+        }));
+        break;
+      default:
+        payload = {
+          dashboard: overview.dashboard,
+          generatedAt: new Date().toISOString()
+        };
+    }
+
+    const content =
+      input.format === "JSON"
+        ? JSON.stringify(payload, null, 2)
+        : Array.isArray(payload)
+          ? toCsv(payload)
+          : toCsv(
+              Object.entries(payload).map(([metric, value]) => ({
+                metric,
+                value: typeof value === "object" ? JSON.stringify(value) : String(value)
+              }))
+            );
+
+    await prisma.reportExport.update({
+      where: { id: exportJob.id },
+      data: {
+        status: ReportExportStatus.COMPLETED,
+        content,
+        downloadUrl: `/api/reports/exports/${exportJob.id}/download`,
+        completedAt: new Date()
+      }
+    });
+  } catch (error) {
+    await prisma.reportExport.update({
+      where: { id: exportJob.id },
+      data: {
+        status: ReportExportStatus.FAILED,
+        errorMessage: error instanceof Error ? error.message : "Unknown export error"
+      }
+    });
+    throw error;
+  }
+
+  return exportJob.id;
+}
+
+export async function getReportExport(exportId: string) {
+  await ensureSeeded();
+
+  const currentUser = await getCurrentUser();
+  const exportJob = await prisma.reportExport.findUniqueOrThrow({
+    where: { id: exportId },
+    include: {
+      requestedBy: true
+    }
+  });
+
+  if (exportJob.requestedById !== currentUser.id && !currentUser.permissions?.includes("salary.view")) {
+    throw new Error("You do not have access to this export.");
+  }
+
+  return {
+    id: exportJob.id,
+    type: exportJob.type,
+    format: exportJob.format,
+    status: exportJob.status,
+    fileName: exportJob.fileName,
+    content: exportJob.content ?? "",
+    downloadUrl: exportJob.downloadUrl ?? "",
+    createdAt: exportJob.createdAt.toISOString(),
+    completedAt: exportJob.completedAt?.toISOString() ?? null,
+    requestedByName: exportJob.requestedBy.fullName
+  };
 }
 
 export async function simulateBonusPool(input: {

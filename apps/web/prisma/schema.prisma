@@ -202,6 +202,27 @@ enum DocumentStatus {
   ARCHIVED
 }
 
+enum ReportExportType {
+  DASHBOARD
+  TASKS
+  KPI
+  OKR
+  WORKLOAD
+  PERFORMANCE
+}
+
+enum ReportExportFormat {
+  CSV
+  JSON
+}
+
+enum ReportExportStatus {
+  PENDING
+  PROCESSING
+  COMPLETED
+  FAILED
+}
+
 model Organization {
   id          String       @id @default(cuid())
   name        String
@@ -226,6 +247,7 @@ model Organization {
   automationRules AutomationRule[]
   automationExecutions AutomationExecution[]
   projectDocuments ProjectDocument[]
+  reportExports  ReportExport[]
 }
 
 model Department {
@@ -296,6 +318,7 @@ model User {
   uploadedAttachments TaskAttachment[] @relation("AttachmentUploader")
   ownedDocuments ProjectDocument[] @relation("DocumentOwner")
   documentRevisions ProjectDocumentRevision[] @relation("DocumentEditor")
+  reportExports ReportExport[] @relation("ReportRequestedBy")
 }
 
 model UserRole {
@@ -678,6 +701,24 @@ model ProjectDocumentRevision {
   createdAt  DateTime        @default(now())
   document   ProjectDocument @relation(fields: [documentId], references: [id], onDelete: Cascade)
   editedBy   User            @relation("DocumentEditor", fields: [editedById], references: [id], onDelete: Cascade)
+}
+
+model ReportExport {
+  id            String             @id @default(cuid())
+  orgId         String
+  requestedById String
+  type          ReportExportType
+  format        ReportExportFormat
+  status        ReportExportStatus @default(PENDING)
+  fileName      String
+  filters       String?
+  content       String?
+  downloadUrl   String?
+  errorMessage  String?
+  createdAt     DateTime           @default(now())
+  completedAt   DateTime?
+  organization  Organization       @relation(fields: [orgId], references: [id], onDelete: Cascade)
+  requestedBy   User               @relation("ReportRequestedBy", fields: [requestedById], references: [id], onDelete: Cascade)
 }
 
 model UserNotificationPreference {

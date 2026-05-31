@@ -43,6 +43,16 @@ type ReportsWorkspaceProps = {
     bonusAmount: number;
     cycleName: string;
   }[];
+  exports: {
+    id: string;
+    type: string;
+    format: string;
+    status: string;
+    fileName: string;
+    createdAt: string;
+    completedAt: string | null;
+    requestedByName: string;
+  }[];
 };
 
 type BonusPreview = {
@@ -62,6 +72,9 @@ type BonusPreview = {
 export function ReportsWorkspace(props: ReportsWorkspaceProps) {
   const [multiplier, setMultiplier] = useState("1");
   const [bonusPreview, setBonusPreview] = useState<BonusPreview>(null);
+  const [exportType, setExportType] = useState("DASHBOARD");
+  const [exportFormat, setExportFormat] = useState("JSON");
+  const [exportFeedback, setExportFeedback] = useState("");
 
   async function runSimulation() {
     const response = await fetch("/api/reports/bonus-simulate", {
@@ -75,6 +88,28 @@ export function ReportsWorkspace(props: ReportsWorkspaceProps) {
     });
     const data = (await response.json()) as BonusPreview;
     setBonusPreview(data);
+  }
+
+  async function createExport() {
+    setExportFeedback("Đang tạo export...");
+    const response = await fetch("/api/reports/export", {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json"
+      },
+      body: JSON.stringify({
+        type: exportType,
+        format: exportFormat
+      })
+    });
+
+    if (!response.ok) {
+      setExportFeedback("Tạo export thất bại.");
+      return;
+    }
+
+    const data = (await response.json()) as { exportId: string; status: string };
+    setExportFeedback(`Đã tạo export ${data.exportId.slice(0, 8)} với trạng thái ${data.status}. Tải lại trang để thấy file mới nhất.`);
   }
 
   return (
@@ -176,6 +211,53 @@ export function ReportsWorkspace(props: ReportsWorkspaceProps) {
       </div>
 
       <Card>
+        <SectionTitle>Report export</SectionTitle>
+        <div className="row">
+          <select className="select" value={exportType} onChange={(event) => setExportType(event.target.value)}>
+            <option value="DASHBOARD">DASHBOARD</option>
+            <option value="TASKS">TASKS</option>
+            <option value="KPI">KPI</option>
+            <option value="OKR">OKR</option>
+            <option value="WORKLOAD">WORKLOAD</option>
+            <option value="PERFORMANCE">PERFORMANCE</option>
+          </select>
+          <select className="select" value={exportFormat} onChange={(event) => setExportFormat(event.target.value)}>
+            <option value="JSON">JSON</option>
+            <option value="CSV">CSV</option>
+          </select>
+          <button type="button" className="button" onClick={() => void createExport()}>
+            Tạo export
+          </button>
+        </div>
+        {exportFeedback ? <p className="muted">{exportFeedback}</p> : null}
+        <div className="divider" />
+        {props.exports.map((item) => (
+          <div key={item.id} className="task-card">
+            <div className="row">
+              <strong>{item.fileName}</strong>
+              <span className="tag">
+                {item.type} · {item.format} · {item.status}
+              </span>
+            </div>
+            <div className="task-meta">
+              <span>Requested by {item.requestedByName}</span>
+              <span>{new Date(item.createdAt).toLocaleString("vi-VN")}</span>
+              {item.completedAt ? <span>Completed</span> : <span>Pending</span>}
+            </div>
+            {item.status === "COMPLETED" ? (
+              <a
+                href={`/api/reports/exports/${item.id}/download`}
+                className="nav-link"
+                style={{ display: "inline-flex", marginTop: 10 }}
+              >
+                Download
+              </a>
+            ) : null}
+          </div>
+        ))}
+      </Card>
+
+      <Card>
         <SectionTitle>Bonus simulation wizard</SectionTitle>
         {props.currentUser.permissions?.includes("salary.view") ? (
           <div className="stack-sm">
@@ -243,4 +325,3 @@ export function ReportsWorkspace(props: ReportsWorkspaceProps) {
     </div>
   );
 }
-

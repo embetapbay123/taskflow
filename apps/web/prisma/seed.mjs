@@ -46,6 +46,9 @@ async function main() {
   if (prisma.projectDocument) {
     await prisma.projectDocument.deleteMany();
   }
+  if (prisma.reportExport) {
+    await prisma.reportExport.deleteMany();
+  }
   await prisma.keyResult.deleteMany();
   await prisma.objective.deleteMany();
   await prisma.okrPeriod.deleteMany();
@@ -960,6 +963,41 @@ async function main() {
       }
     ]
   });
+
+  if (prisma.reportExport) {
+    await prisma.reportExport.createMany({
+      data: [
+        {
+          orgId: organization.id,
+          requestedById: minhAnh.id,
+          type: "DASHBOARD",
+          format: "JSON",
+          status: "COMPLETED",
+          fileName: "executive-dashboard-q3.json",
+          filters: JSON.stringify({ scope: "executive" }),
+          content: JSON.stringify({
+            totalTasks: 4,
+            activeProjects: 3,
+            avgKpiScore: 64
+          }),
+          downloadUrl: "/api/reports/exports/sample-dashboard/download",
+          completedAt: new Date("2026-05-31T09:15:00.000Z")
+        },
+        {
+          orgId: organization.id,
+          requestedById: yenNhi.id,
+          type: "PERFORMANCE",
+          format: "CSV",
+          status: "COMPLETED",
+          fileName: "performance-review-q3.csv",
+          filters: JSON.stringify({ cycle: "Q3 2026" }),
+          content: "revieweeName,performanceScore,bonusAmount\nLe Quan,81,2160",
+          downloadUrl: "/api/reports/exports/sample-performance/download",
+          completedAt: new Date("2026-05-31T09:20:00.000Z")
+        }
+      ]
+    });
+  }
 }
 
 main()

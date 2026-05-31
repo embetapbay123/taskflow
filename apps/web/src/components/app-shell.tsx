@@ -30,6 +30,7 @@ const nav = [
   { href: "/okr", key: "okr" },
   { href: "/reviews", key: "reviews" },
   { href: "/reports", key: "reports" },
+  { href: "/search", key: "searchHub" },
   { href: "/notifications", key: "notifications" },
   { href: "/automations", key: "automations" },
   { href: "/settings", key: "settings" }
