@@ -5,6 +5,7 @@ import { redirect } from "next/navigation";
 import { signInWithPassword, signOutSession } from "@/lib/auth";
 import {
   acknowledgeReviewEntry,
+  createAutomationRule,
   createDepartment,
   createKpiAssignment,
   createKeyResult,
@@ -12,7 +13,10 @@ import {
   createProject,
   createReviewCycle,
   createTask,
+  runAutomationRuleManually,
+  toggleAutomationRule,
   updateOrganizationSettings,
+  updateNotificationPreference,
   updateUserProfile
 } from "@/lib/repository";
 import type { Priority } from "@/lib/types";
@@ -243,4 +247,89 @@ export async function updateUserProfileAction(formData: FormData) {
     managerId
   });
   revalidatePath("/organization");
+}
+
+export async function updateNotificationPreferenceAction(formData: FormData) {
+  await updateNotificationPreference({
+    inAppEnabled: formData.get("inAppEnabled") === "on",
+    emailEnabled: formData.get("emailEnabled") === "on",
+    pushEnabled: formData.get("pushEnabled") === "on",
+    digestEnabled: formData.get("digestEnabled") === "on",
+    taskAssigned: formData.get("taskAssigned") === "on",
+    taskStatusChanged: formData.get("taskStatusChanged") === "on",
+    kpiAlerts: formData.get("kpiAlerts") === "on",
+    reviewReminders: formData.get("reviewReminders") === "on",
+    weeklySummary: formData.get("weeklySummary") === "on",
+    quietHoursStart: String(formData.get("quietHoursStart") ?? "").trim(),
+    quietHoursEnd: String(formData.get("quietHoursEnd") ?? "").trim(),
+    webhookUrl: String(formData.get("webhookUrl") ?? "").trim()
+  });
+  revalidatePath("/notifications");
+}
+
+export async function createAutomationRuleAction(formData: FormData) {
+  const name = String(formData.get("name") ?? "").trim();
+  const description = String(formData.get("description") ?? "").trim();
+  const triggerType = String(formData.get("triggerType") ?? "").trim() as
+    | "TASK_CREATED"
+    | "TASK_STATUS_CHANGED"
+    | "TASK_COMPLETED"
+    | "KPI_BELOW_THRESHOLD"
+    | "REVIEW_CYCLE_STARTED"
+    | "SCHEDULED";
+  const actionType = String(formData.get("actionType") ?? "").trim() as
+    | "SEND_NOTIFICATION"
+    | "SEND_EMAIL"
+    | "CHANGE_TASK_STATUS"
+    | "ASSIGN_TASK"
+    | "CREATE_TASK"
+    | "CALL_WEBHOOK";
+  const audience = String(formData.get("audience") ?? "").trim();
+  const titleTemplate = String(formData.get("titleTemplate") ?? "").trim();
+  const messageTemplate = String(formData.get("messageTemplate") ?? "").trim();
+  const conditionField = String(formData.get("conditionField") ?? "").trim();
+  const conditionValue = String(formData.get("conditionValue") ?? "").trim();
+  const runAsUserId = String(formData.get("runAsUserId") ?? "").trim();
+  const cronExpression = String(formData.get("cronExpression") ?? "").trim();
+
+  if (!name || !triggerType || !actionType || !audience || !titleTemplate || !messageTemplate) {
+    return;
+  }
+
+  await createAutomationRule({
+    name,
+    description,
+    triggerType,
+    actionType,
+    audience,
+    titleTemplate,
+    messageTemplate,
+    conditionField,
+    conditionValue,
+    runAsUserId,
+    cronExpression
+  });
+
+  revalidatePath("/automations");
+}
+
+export async function toggleAutomationRuleAction(formData: FormData) {
+  const ruleId = String(formData.get("ruleId") ?? "").trim();
+  if (!ruleId) {
+    return;
+  }
+
+  await toggleAutomationRule(ruleId);
+  revalidatePath("/automations");
+}
+
+export async function runAutomationRuleAction(formData: FormData) {
+  const ruleId = String(formData.get("ruleId") ?? "").trim();
+  if (!ruleId) {
+    return;
+  }
+
+  await runAutomationRuleManually(ruleId);
+  revalidatePath("/automations");
+  revalidatePath("/notifications");
 }

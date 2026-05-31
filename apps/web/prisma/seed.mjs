@@ -1,6 +1,9 @@
 import "dotenv/config";
 import bcrypt from "bcryptjs";
+import { fileURLToPath } from "node:url";
 import { createRequire } from "node:module";
+
+process.chdir(fileURLToPath(new URL(".", import.meta.url)));
 
 const require = createRequire(import.meta.url);
 const prismaPkg = require("@prisma/client");
@@ -18,7 +21,13 @@ const {
   KpiFrequency,
   KpiAssignmentStatus,
   KpiCheckInConfidence,
-  KpiTrafficLight
+  KpiTrafficLight,
+  NotificationChannel,
+  NotificationStatus,
+  NotificationType,
+  AutomationActionType,
+  AutomationExecutionStatus,
+  AutomationTriggerType
 } = prismaPkg;
 
 const prisma = new PrismaClient();
@@ -27,6 +36,10 @@ async function main() {
   const defaultPassword = await bcrypt.hash("Taskflow123!", 10);
 
   await prisma.okrCheckIn.deleteMany();
+  await prisma.automationExecution.deleteMany();
+  await prisma.automationRule.deleteMany();
+  await prisma.notification.deleteMany();
+  await prisma.userNotificationPreference.deleteMany();
   await prisma.keyResult.deleteMany();
   await prisma.objective.deleteMany();
   await prisma.okrPeriod.deleteMany();
@@ -616,6 +629,230 @@ async function main() {
         bonusMultiplier: 1.2,
         bonusAmount: 2160,
         submittedAt: new Date("2026-09-24")
+      }
+    ]
+  });
+
+  await prisma.userNotificationPreference.createMany({
+    data: [
+      {
+        userId: minhAnh.id,
+        inAppEnabled: true,
+        emailEnabled: true,
+        pushEnabled: false,
+        digestEnabled: true,
+        taskAssigned: true,
+        taskStatusChanged: true,
+        kpiAlerts: true,
+        reviewReminders: true,
+        weeklySummary: true,
+        quietHoursStart: "22:00",
+        quietHoursEnd: "07:00",
+        webhookUrl: "https://hooks.slack.local/taskflow-admin"
+      },
+      {
+        userId: ngocHa.id,
+        inAppEnabled: true,
+        emailEnabled: true,
+        pushEnabled: true,
+        digestEnabled: true,
+        taskAssigned: true,
+        taskStatusChanged: true,
+        kpiAlerts: true,
+        reviewReminders: true,
+        weeklySummary: true,
+        quietHoursStart: "23:00",
+        quietHoursEnd: "06:30"
+      },
+      {
+        userId: leQuan.id,
+        inAppEnabled: true,
+        emailEnabled: false,
+        pushEnabled: true,
+        digestEnabled: true,
+        taskAssigned: true,
+        taskStatusChanged: true,
+        kpiAlerts: true,
+        reviewReminders: false,
+        weeklySummary: true
+      },
+      {
+        userId: yenNhi.id,
+        inAppEnabled: true,
+        emailEnabled: true,
+        pushEnabled: false,
+        digestEnabled: true,
+        taskAssigned: false,
+        taskStatusChanged: false,
+        kpiAlerts: true,
+        reviewReminders: true,
+        weeklySummary: true,
+        webhookUrl: "https://hooks.teams.local/hr-ops"
+      }
+    ]
+  });
+
+  const automationRules = await prisma.automationRule.createManyAndReturn({
+    data: [
+      {
+        orgId: organization.id,
+        name: "Nhac viec khi task moi duoc giao",
+        description: "Khi task duoc tao va co assignee, gui in-app notification cho owner.",
+        triggerType: AutomationTriggerType.TASK_CREATED,
+        actionType: AutomationActionType.SEND_NOTIFICATION,
+        actionConfig: JSON.stringify({
+          channel: "IN_APP",
+          audience: "task_assignee",
+          titleTemplate: "Ban vua duoc giao task moi",
+          messageTemplate: "{{taskTitle}} da duoc them vao {{projectName}}."
+        }),
+        isActive: true,
+        isSystem: true,
+        runAsUserId: minhAnh.id
+      },
+      {
+        orgId: organization.id,
+        name: "Canh bao KPI duoi nguong",
+        description: "Neu KPI check-in duoi 60 diem thi gui canh bao cho owner va approver.",
+        triggerType: AutomationTriggerType.KPI_BELOW_THRESHOLD,
+        conditionConfig: JSON.stringify({
+          scoreBelow: 60
+        }),
+        actionType: AutomationActionType.SEND_NOTIFICATION,
+        actionConfig: JSON.stringify({
+          channel: "EMAIL",
+          audience: "kpi_owner_and_approver",
+          titleTemplate: "KPI dang duoi nguong can xu ly",
+          messageTemplate: "{{kpiName}} hien co score {{score}} trong ky {{periodLabel}}."
+        }),
+        isActive: true,
+        runAsUserId: yenNhi.id
+      },
+      {
+        orgId: organization.id,
+        name: "Cap nhat khi task doi trang thai",
+        description: "Khi task doi status thi thong bao cho assignee va reporter trong workspace.",
+        triggerType: AutomationTriggerType.TASK_STATUS_CHANGED,
+        actionType: AutomationActionType.SEND_NOTIFICATION,
+        actionConfig: JSON.stringify({
+          channel: "IN_APP",
+          audience: "task_assignee_and_reporter",
+          titleTemplate: "Task vua thay doi trang thai",
+          messageTemplate: "{{taskTitle}} da duoc cap nhat trong {{projectName}}."
+        }),
+        isActive: true,
+        isSystem: true,
+        runAsUserId: ngocHa.id
+      },
+      {
+        orgId: organization.id,
+        name: "Thong bao review cycle kickoff",
+        description: "Khi cycle danh gia bat dau thi nhac tat ca reviewer va reviewee.",
+        triggerType: AutomationTriggerType.REVIEW_CYCLE_STARTED,
+        actionType: AutomationActionType.CALL_WEBHOOK,
+        actionConfig: JSON.stringify({
+          channel: "WEBHOOK",
+          audience: "review_participants",
+          webhookUrl: "https://hooks.zalo.local/review-cycle",
+          titleTemplate: "Review cycle bat dau",
+          messageTemplate: "{{cycleName}} da duoc publish va cho phep submit."
+        }),
+        isActive: true,
+        runAsUserId: minhAnh.id
+      }
+    ]
+  });
+
+  const [taskAssignedRule, kpiAlertRule, taskStatusRule, reviewKickoffRule] = automationRules;
+
+  await prisma.automationExecution.createMany({
+    data: [
+      {
+        ruleId: taskAssignedRule.id,
+        orgId: organization.id,
+        status: AutomationExecutionStatus.SUCCESS,
+        triggerPayload: JSON.stringify({ taskId: task2.id, trigger: "TASK_CREATED" }),
+        resultSummary: "Da gui notification cho Le Quan khi task list view duoc tao.",
+        createdAt: new Date("2026-05-30T08:00:00.000Z")
+      },
+      {
+        ruleId: kpiAlertRule.id,
+        orgId: organization.id,
+        status: AutomationExecutionStatus.SUCCESS,
+        triggerPayload: JSON.stringify({ assignmentId: assignments[1].id, score: 43 }),
+        resultSummary: "Da tao canh bao KPI cho Yen Nhi va Org Admin.",
+        createdAt: new Date("2026-05-28T07:30:00.000Z")
+      },
+      {
+        ruleId: taskStatusRule.id,
+        orgId: organization.id,
+        status: AutomationExecutionStatus.SUCCESS,
+        triggerPayload: JSON.stringify({ taskId: task3.id, status: "REVIEW" }),
+        resultSummary: "Da gui cap nhat trang thai task cho owner va assignee.",
+        createdAt: new Date("2026-05-30T10:00:00.000Z")
+      },
+      {
+        ruleId: reviewKickoffRule.id,
+        orgId: organization.id,
+        status: AutomationExecutionStatus.SKIPPED,
+        triggerPayload: JSON.stringify({ cycleId: reviewCycle.id }),
+        resultSummary: "Webhook mode dang de scaffold, chua goi endpoint that.",
+        createdAt: new Date("2026-09-20T01:00:00.000Z")
+      }
+    ]
+  });
+
+  await prisma.notification.createMany({
+    data: [
+      {
+        orgId: organization.id,
+        userId: leQuan.id,
+        type: NotificationType.TASK_ASSIGNED,
+        channel: NotificationChannel.IN_APP,
+        status: NotificationStatus.UNREAD,
+        title: "Task moi duoc giao",
+        message: "Task list voi filter va priority tags vua duoc giao cho ban.",
+        entityType: "task",
+        entityId: task2.id,
+        actionUrl: `/projects/${mvpProject.id}`
+      },
+      {
+        orgId: organization.id,
+        userId: ngocHa.id,
+        type: NotificationType.TASK_STATUS_CHANGED,
+        channel: NotificationChannel.IN_APP,
+        status: NotificationStatus.READ,
+        title: "Task vao review",
+        message: "Kanban board cho project workspace da chuyen sang Review.",
+        entityType: "task",
+        entityId: task3.id,
+        actionUrl: `/projects/${mvpProject.id}`,
+        readAt: new Date("2026-05-30T10:30:00.000Z")
+      },
+      {
+        orgId: organization.id,
+        userId: yenNhi.id,
+        type: NotificationType.KPI_ALERT,
+        channel: NotificationChannel.EMAIL,
+        status: NotificationStatus.UNREAD,
+        title: "KPI rollout dang duoi nguong",
+        message: "KPI check-in completion moi dat 43/100 va can manager follow-up.",
+        entityType: "kpi-assignment",
+        entityId: assignments[1].id,
+        actionUrl: "/kpi"
+      },
+      {
+        orgId: organization.id,
+        userId: minhAnh.id,
+        type: NotificationType.REVIEW_STARTED,
+        channel: NotificationChannel.WEBHOOK,
+        status: NotificationStatus.READ,
+        title: "Review cycle da publish",
+        message: "Q3 2026 Performance Review da bat dau va da sync webhook.",
+        entityType: "review-cycle",
+        entityId: reviewCycle.id,
+        actionUrl: "/reviews",
+        readAt: new Date("2026-09-20T03:00:00.000Z")
       }
     ]
   });

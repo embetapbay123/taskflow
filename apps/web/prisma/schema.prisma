@@ -142,6 +142,54 @@ enum ReviewEntryStatus {
   ACKNOWLEDGED
 }
 
+enum NotificationChannel {
+  IN_APP
+  EMAIL
+  PUSH
+  WEBHOOK
+}
+
+enum NotificationType {
+  TASK_ASSIGNED
+  TASK_STATUS_CHANGED
+  TASK_COMMENTED
+  KPI_ALERT
+  KPI_APPROVED
+  REVIEW_STARTED
+  AUTOMATION_RUN
+  SYSTEM_DIGEST
+}
+
+enum NotificationStatus {
+  UNREAD
+  READ
+  ARCHIVED
+}
+
+enum AutomationTriggerType {
+  TASK_CREATED
+  TASK_STATUS_CHANGED
+  TASK_COMPLETED
+  KPI_BELOW_THRESHOLD
+  REVIEW_CYCLE_STARTED
+  SCHEDULED
+}
+
+enum AutomationActionType {
+  SEND_NOTIFICATION
+  SEND_EMAIL
+  CHANGE_TASK_STATUS
+  ASSIGN_TASK
+  CREATE_TASK
+  CALL_WEBHOOK
+}
+
+enum AutomationExecutionStatus {
+  SUCCESS
+  SKIPPED
+  FAILED
+}
+
 model Organization {
   id          String       @id @default(cuid())
   name        String
@@ -162,6 +210,9 @@ model Organization {
   okrPeriods  OkrPeriod[]
   objectives  Objective[]
   reviewCycles ReviewCycle[]
+  notifications Notification[]
+  automationRules AutomationRule[]
+  automationExecutions AutomationExecution[]
 }
 
 model Department {
@@ -226,6 +277,9 @@ model User {
   keyResultCheckIns OkrCheckIn[]
   reviewEntries     ReviewEntry[] @relation("Reviewee")
   reviewAssignments ReviewEntry[] @relation("Reviewer")
+  notifications     Notification[]
+  notificationPreference UserNotificationPreference?
+  automationRulesRunAs AutomationRule[] @relation("AutomationRunAsUser")
 }
 
 model UserRole {
@@ -558,4 +612,77 @@ model ReviewEntry {
   cycle            ReviewCycle       @relation(fields: [cycleId], references: [id], onDelete: Cascade)
   reviewee         User              @relation("Reviewee", fields: [revieweeId], references: [id], onDelete: Cascade)
   reviewer         User              @relation("Reviewer", fields: [reviewerId], references: [id], onDelete: Cascade)
+}
+
+model UserNotificationPreference {
+  id                String   @id @default(cuid())
+  userId            String   @unique
+  inAppEnabled      Boolean  @default(true)
+  emailEnabled      Boolean  @default(true)
+  pushEnabled       Boolean  @default(false)
+  digestEnabled     Boolean  @default(true)
+  taskAssigned      Boolean  @default(true)
+  taskStatusChanged Boolean  @default(true)
+  kpiAlerts         Boolean  @default(true)
+  reviewReminders   Boolean  @default(true)
+  weeklySummary     Boolean  @default(true)
+  quietHoursStart   String?
+  quietHoursEnd     String?
+  webhookUrl        String?
+  createdAt         DateTime @default(now())
+  updatedAt         DateTime @updatedAt
+  user              User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+}
+
+model Notification {
+  id          String              @id @default(cuid())
+  orgId       String
+  userId      String
+  type        NotificationType
+  channel     NotificationChannel @default(IN_APP)
+  status      NotificationStatus  @default(UNREAD)
+  title       String
+  message     String
+  entityType  String?
+  entityId    String?
+  actionUrl   String?
+  metadata    String?
+  createdAt   DateTime            @default(now())
+  readAt      DateTime?
+  organization Organization       @relation(fields: [orgId], references: [id], onDelete: Cascade)
+  user        User                @relation(fields: [userId], references: [id], onDelete: Cascade)
+}
+
+model AutomationRule {
+  id              String                @id @default(cuid())
+  orgId           String
+  name            String
+  description     String?
+  triggerType     AutomationTriggerType
+  conditionConfig String?
+  actionType      AutomationActionType
+  actionConfig    String
+  isActive        Boolean               @default(true)
+  isSystem        Boolean               @default(false)
+  runAsUserId     String?
+  cronExpression  String?
+  lastRunAt       DateTime?
+  createdAt       DateTime              @default(now())
+  updatedAt       DateTime              @updatedAt
+  organization    Organization          @relation(fields: [orgId], references: [id], onDelete: Cascade)
+  runAsUser       User?                 @relation("AutomationRunAsUser", fields: [runAsUserId], references: [id])
+  executions      AutomationExecution[]
+}
+
+model AutomationExecution {
+  id            String                    @id @default(cuid())
+  ruleId        String
+  orgId         String
+  status        AutomationExecutionStatus
+  triggerPayload String?
+  resultSummary String?
+  errorMessage  String?
+  createdAt     DateTime                  @default(now())
+  rule          AutomationRule            @relation(fields: [ruleId], references: [id], onDelete: Cascade)
+  organization  Organization              @relation(fields: [orgId], references: [id], onDelete: Cascade)
 }

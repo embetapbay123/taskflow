@@ -1,13 +1,19 @@
 import {
+  AutomationActionType,
+  AutomationExecutionStatus,
+  AutomationTriggerType,
   KpiAssignmentStatus,
   KpiCheckInConfidence,
   KpiDirection,
   KpiTrafficLight,
+  NotificationChannel,
+  NotificationStatus,
+  NotificationType,
   ProjectHealth,
-  UserRoleType,
   TaskDependencyType,
   TaskPriority,
-  TaskStatusCategory
+  TaskStatusCategory,
+  UserRoleType
 } from "@prisma/client";
 import { getCurrentUserRecord } from "@/lib/auth";
 import { prisma } from "@/lib/prisma";
@@ -196,6 +202,66 @@ type ReportsOverview = {
   }[];
 };
 
+type NotificationOverview = {
+  currentUser: User;
+  unreadCount: number;
+  notifications: {
+    id: string;
+    type: string;
+    channel: string;
+    status: string;
+    title: string;
+    message: string;
+    entityType: string;
+    entityId: string;
+    actionUrl: string;
+    createdAt: string;
+    readAt: string | null;
+  }[];
+  preference: {
+    inAppEnabled: boolean;
+    emailEnabled: boolean;
+    pushEnabled: boolean;
+    digestEnabled: boolean;
+    taskAssigned: boolean;
+    taskStatusChanged: boolean;
+    kpiAlerts: boolean;
+    reviewReminders: boolean;
+    weeklySummary: boolean;
+    quietHoursStart: string;
+    quietHoursEnd: string;
+    webhookUrl: string;
+  };
+};
+
+type AutomationOverview = {
+  currentUser: User;
+  rules: {
+    id: string;
+    name: string;
+    description: string;
+    triggerType: string;
+    actionType: string;
+    isActive: boolean;
+    isSystem: boolean;
+    cronExpression: string;
+    lastRunAt: string | null;
+    runAsUserName: string;
+    conditionSummary: string;
+    actionSummary: string;
+  }[];
+  executions: {
+    id: string;
+    ruleId: string;
+    ruleName: string;
+    status: string;
+    resultSummary: string;
+    errorMessage: string;
+    createdAt: string;
+  }[];
+  users: User[];
+};
+
 function mapRole(position?: string | null, level?: string | null) {
   return [position, level].filter(Boolean).join(" · ") || "Employee";
 }
@@ -227,15 +293,19 @@ function derivePermissions(roles: UserRoleType[]) {
       set.add("user.manage");
       set.add("review.manage");
       set.add("salary.view");
+      set.add("automation.manage");
+      set.add("notification.manage");
     }
     if (role === "HR_MANAGER") {
       set.add("user.manage");
       set.add("review.manage");
       set.add("salary.view");
+      set.add("notification.manage");
     }
     if (role === "MANAGER" || role === "LEADER" || role === "DIRECTOR") {
       set.add("team.manage");
       set.add("review.approve");
+      set.add("automation.manage");
     }
   }
   return [...set];
@@ -291,6 +361,292 @@ function safeParseJson<T>(value: string | null | undefined, fallback: T): T {
     return JSON.parse(value) as T;
   } catch {
     return fallback;
+  }
+}
+
+function summarizeAutomationCondition(conditionConfig: string | null | undefined) {
+  const config = safeParseJson<Record<string, string | number | boolean>>(conditionConfig, {});
+  const parts = Object.entries(config).map(([key, value]) => `${key}: ${String(value)}`);
+  return parts.length > 0 ? parts.join(" · ") : "No extra condition";
+}
+
+function summarizeAutomationAction(actionConfig: string) {
+  const config = safeParseJson<Record<string, string | number | boolean>>(actionConfig, {});
+  const audience = typeof config.audience === "string" ? config.audience : "default audience";
+  const channel = typeof config.channel === "string" ? config.channel : "system";
+  return `${channel} -> ${audience}`;
+}
+
+async function ensureNotificationPreference(userId: string) {
+  const existing = await prisma.userNotificationPreference.findUnique({
+    where: { userId }
+  });
+
+  if (existing) {
+    return existing;
+  }
+
+  return prisma.userNotificationPreference.create({
+    data: { userId }
+  });
+}
+
+async function createNotificationEvent(input: {
+  orgId: string;
+  userId: string;
+  type: NotificationType;
+  channel?: NotificationChannel;
+  title: string;
+  message: string;
+  entityType?: string;
+  entityId?: string;
+  actionUrl?: string;
+  metadata?: Record<string, unknown>;
+}) {
+  const preference = await ensureNotificationPreference(input.userId);
+  const channel = input.channel ?? NotificationChannel.IN_APP;
+
+  if (channel === NotificationChannel.IN_APP && !preference.inAppEnabled) {
+    return null;
+  }
+  if (channel === NotificationChannel.EMAIL && !preference.emailEnabled) {
+    return null;
+  }
+  if (channel === NotificationChannel.PUSH && !preference.pushEnabled) {
+    return null;
+  }
+
+  if (input.type === NotificationType.TASK_ASSIGNED && !preference.taskAssigned) {
+    return null;
+  }
+  if (input.type === NotificationType.TASK_STATUS_CHANGED && !preference.taskStatusChanged) {
+    return null;
+  }
+  if (input.type === NotificationType.KPI_ALERT && !preference.kpiAlerts) {
+    return null;
+  }
+  if (input.type === NotificationType.REVIEW_STARTED && !preference.reviewReminders) {
+    return null;
+  }
+  if (input.type === NotificationType.SYSTEM_DIGEST && !preference.digestEnabled) {
+    return null;
+  }
+
+  return prisma.notification.create({
+    data: {
+      orgId: input.orgId,
+      userId: input.userId,
+      type: input.type,
+      channel,
+      title: input.title,
+      message: input.message,
+      entityType: input.entityType,
+      entityId: input.entityId,
+      actionUrl: input.actionUrl,
+      metadata: input.metadata ? JSON.stringify(input.metadata) : null
+    }
+  });
+}
+
+async function resolveAutomationAudienceUserIds(
+  audience: string,
+  payload: Record<string, unknown>
+) {
+  const ids = new Set<string>();
+
+  if (audience === "task_assignee" && typeof payload.assigneeId === "string") {
+    ids.add(payload.assigneeId);
+  }
+  if (audience === "task_reporter" && typeof payload.reporterId === "string") {
+    ids.add(payload.reporterId);
+  }
+  if (audience === "task_assignee_and_reporter") {
+    if (typeof payload.assigneeId === "string") ids.add(payload.assigneeId);
+    if (typeof payload.reporterId === "string") ids.add(payload.reporterId);
+  }
+  if (audience === "kpi_owner_and_approver") {
+    if (typeof payload.ownerId === "string") ids.add(payload.ownerId);
+    if (typeof payload.approverId === "string") ids.add(payload.approverId);
+  }
+  if (audience === "review_participants" && Array.isArray(payload.participantIds)) {
+    for (const id of payload.participantIds) {
+      if (typeof id === "string") ids.add(id);
+    }
+  }
+  if (audience === "explicit" && Array.isArray(payload.userIds)) {
+    for (const id of payload.userIds) {
+      if (typeof id === "string") ids.add(id);
+    }
+  }
+
+  return [...ids];
+}
+
+function matchesAutomationCondition(
+  conditionConfig: string | null | undefined,
+  payload: Record<string, unknown>
+) {
+  const config = safeParseJson<Record<string, number | string | boolean>>(conditionConfig, {});
+
+  if (typeof config.scoreBelow === "number") {
+    const score = typeof payload.score === "number" ? payload.score : 0;
+    if (!(score < config.scoreBelow)) {
+      return false;
+    }
+  }
+
+  if (typeof config.statusCategory === "string") {
+    if (payload.statusCategory !== config.statusCategory) {
+      return false;
+    }
+  }
+
+  return true;
+}
+
+async function executeAutomationRule(
+  rule: {
+    id: string;
+    orgId: string;
+    name: string;
+    actionType: AutomationActionType;
+    actionConfig: string;
+  },
+  payload: Record<string, unknown>
+) {
+  const actionConfig = safeParseJson<Record<string, string | number | boolean>>(rule.actionConfig, {});
+  const audience = typeof actionConfig.audience === "string" ? actionConfig.audience : "explicit";
+  const userIds = await resolveAutomationAudienceUserIds(audience, payload);
+  const titleTemplate =
+    typeof actionConfig.titleTemplate === "string" ? actionConfig.titleTemplate : rule.name;
+  const messageTemplate =
+    typeof actionConfig.messageTemplate === "string"
+      ? actionConfig.messageTemplate
+      : "Automation rule was executed.";
+
+  const replaceTokens = (template: string) =>
+    template
+      .replaceAll("{{taskTitle}}", String(payload.taskTitle ?? "Task"))
+      .replaceAll("{{projectName}}", String(payload.projectName ?? "Project"))
+      .replaceAll("{{kpiName}}", String(payload.kpiName ?? "KPI"))
+      .replaceAll("{{score}}", String(payload.score ?? "0"))
+      .replaceAll("{{periodLabel}}", String(payload.periodLabel ?? "current period"))
+      .replaceAll("{{cycleName}}", String(payload.cycleName ?? "review cycle"));
+
+  if (
+    rule.actionType === AutomationActionType.SEND_NOTIFICATION ||
+    rule.actionType === AutomationActionType.SEND_EMAIL ||
+    rule.actionType === AutomationActionType.CALL_WEBHOOK
+  ) {
+    const channel =
+      rule.actionType === AutomationActionType.SEND_EMAIL
+        ? NotificationChannel.EMAIL
+        : rule.actionType === AutomationActionType.CALL_WEBHOOK
+          ? NotificationChannel.WEBHOOK
+          : NotificationChannel.IN_APP;
+
+    for (const userId of userIds) {
+      await createNotificationEvent({
+        orgId: rule.orgId,
+        userId,
+        type:
+          typeof payload.statusCategory === "string"
+            ? NotificationType.TASK_STATUS_CHANGED
+            : typeof payload.assigneeId === "string" && typeof payload.taskId === "string"
+              ? NotificationType.TASK_ASSIGNED
+              : typeof payload.cycleId === "string"
+            ? NotificationType.REVIEW_STARTED
+            : typeof payload.assignmentId === "string"
+              ? NotificationType.KPI_ALERT
+              : NotificationType.AUTOMATION_RUN,
+        channel,
+        title: replaceTokens(titleTemplate),
+        message: replaceTokens(messageTemplate),
+        entityType: typeof payload.entityType === "string" ? payload.entityType : undefined,
+        entityId: typeof payload.entityId === "string" ? payload.entityId : undefined,
+        actionUrl: typeof payload.actionUrl === "string" ? payload.actionUrl : undefined,
+        metadata: payload
+      });
+    }
+
+    return `Sent ${channel} event to ${userIds.length} recipient(s).`;
+  }
+
+  if (rule.actionType === AutomationActionType.CHANGE_TASK_STATUS && typeof payload.taskId === "string") {
+    const statusName = typeof actionConfig.statusName === "string" ? actionConfig.statusName : "Review";
+    const status = await prisma.taskStatus.findFirst({
+      where: {
+        projectId: String(payload.projectId ?? ""),
+        name: statusName
+      }
+    });
+
+    if (status) {
+      await prisma.task.update({
+        where: { id: payload.taskId },
+        data: { statusId: status.id }
+      });
+      return `Moved task to ${status.name}.`;
+    }
+  }
+
+  return "No operation executed.";
+}
+
+async function runAutomationTrigger(input: {
+  orgId: string;
+  triggerType: AutomationTriggerType;
+  payload: Record<string, unknown>;
+}) {
+  const rules = await prisma.automationRule.findMany({
+    where: {
+      orgId: input.orgId,
+      triggerType: input.triggerType,
+      isActive: true
+    }
+  });
+
+  for (const rule of rules) {
+    if (!matchesAutomationCondition(rule.conditionConfig, input.payload)) {
+      await prisma.automationExecution.create({
+        data: {
+          ruleId: rule.id,
+          orgId: input.orgId,
+          status: AutomationExecutionStatus.SKIPPED,
+          triggerPayload: JSON.stringify(input.payload),
+          resultSummary: "Condition did not match."
+        }
+      });
+      continue;
+    }
+
+    try {
+      const resultSummary = await executeAutomationRule(rule, input.payload);
+      await prisma.automationExecution.create({
+        data: {
+          ruleId: rule.id,
+          orgId: input.orgId,
+          status: AutomationExecutionStatus.SUCCESS,
+          triggerPayload: JSON.stringify(input.payload),
+          resultSummary
+        }
+      });
+      await prisma.automationRule.update({
+        where: { id: rule.id },
+        data: { lastRunAt: new Date() }
+      });
+    } catch (error) {
+      await prisma.automationExecution.create({
+        data: {
+          ruleId: rule.id,
+          orgId: input.orgId,
+          status: AutomationExecutionStatus.FAILED,
+          triggerPayload: JSON.stringify(input.payload),
+          resultSummary: "Automation failed.",
+          errorMessage: error instanceof Error ? error.message : "Unknown automation error"
+        }
+      });
+    }
   }
 }
 
@@ -755,7 +1111,7 @@ export async function createTask(input: {
     Low: "LOW"
   };
 
-  await prisma.task.create({
+  const createdTask = await prisma.task.create({
     data: {
       orgId: project.orgId,
       projectId: project.id,
@@ -771,11 +1127,33 @@ export async function createTask(input: {
       checklistTotal: 0
     }
   });
+
+  await runAutomationTrigger({
+    orgId: project.orgId,
+    triggerType: AutomationTriggerType.TASK_CREATED,
+    payload: {
+      taskId: createdTask.id,
+      taskTitle: createdTask.title,
+      projectId: project.id,
+      projectName: project.name,
+      assigneeId: assignee.id,
+      reporterId: project.ownerId,
+      entityType: "task",
+      entityId: createdTask.id,
+      actionUrl: `/projects/${project.id}`
+    }
+  });
 }
 
 export async function updateTaskStatus(taskId: string, statusId: string) {
   await ensureSeeded();
 
+  const task = await prisma.task.findUniqueOrThrow({
+    where: { id: taskId },
+    include: {
+      project: true
+    }
+  });
   const status = await prisma.taskStatus.findUniqueOrThrow({ where: { id: statusId } });
   await prisma.task.update({
     where: { id: taskId },
@@ -785,6 +1163,43 @@ export async function updateTaskStatus(taskId: string, statusId: string) {
       completedAt: status.category === TaskStatusCategory.DONE ? new Date() : null
     }
   });
+
+  await runAutomationTrigger({
+    orgId: task.orgId,
+    triggerType: AutomationTriggerType.TASK_STATUS_CHANGED,
+    payload: {
+      taskId: task.id,
+      taskTitle: task.title,
+      projectId: task.projectId,
+      projectName: task.project.name,
+      assigneeId: task.assigneeId,
+      reporterId: task.reporterId,
+      statusId,
+      statusCategory: status.category,
+      entityType: "task",
+      entityId: task.id,
+      actionUrl: `/projects/${task.projectId}`
+    }
+  });
+
+  if (status.category === TaskStatusCategory.DONE) {
+    await runAutomationTrigger({
+      orgId: task.orgId,
+      triggerType: AutomationTriggerType.TASK_COMPLETED,
+      payload: {
+        taskId: task.id,
+        taskTitle: task.title,
+        projectId: task.projectId,
+        projectName: task.project.name,
+        assigneeId: task.assigneeId,
+        reporterId: task.reporterId,
+        statusCategory: status.category,
+        entityType: "task",
+        entityId: task.id,
+        actionUrl: `/projects/${task.projectId}`
+      }
+    });
+  }
 }
 
 export async function addTaskComment(input: {
@@ -1195,6 +1610,21 @@ export async function createReviewCycle(input: {
       });
     }
   }
+
+  await runAutomationTrigger({
+    orgId: currentUser.orgId,
+    triggerType: AutomationTriggerType.REVIEW_CYCLE_STARTED,
+    payload: {
+      cycleId: cycle.id,
+      cycleName: cycle.name,
+      participantIds: users
+        .map((user) => [user.id, user.managerId].filter(Boolean))
+        .flat(),
+      entityType: "review-cycle",
+      entityId: cycle.id,
+      actionUrl: "/reviews"
+    }
+  });
 }
 
 export async function submitReviewEntry(input: {
@@ -1250,6 +1680,320 @@ export async function acknowledgeReviewEntry(entryId: string) {
       acknowledgedAt: new Date()
     }
   });
+}
+
+export async function getNotificationOverview() {
+  await ensureSeeded();
+
+  const currentUser = await getCurrentUser();
+  const [preference, notifications] = await Promise.all([
+    ensureNotificationPreference(currentUser.id),
+    prisma.notification.findMany({
+      where: { userId: currentUser.id },
+      orderBy: { createdAt: "desc" },
+      take: 24
+    })
+  ]);
+
+  return {
+    currentUser,
+    unreadCount: notifications.filter((item) => item.status === NotificationStatus.UNREAD).length,
+    notifications: notifications.map((item) => ({
+      id: item.id,
+      type: item.type,
+      channel: item.channel,
+      status: item.status,
+      title: item.title,
+      message: item.message,
+      entityType: item.entityType ?? "",
+      entityId: item.entityId ?? "",
+      actionUrl: item.actionUrl ?? "",
+      createdAt: item.createdAt.toISOString(),
+      readAt: item.readAt?.toISOString() ?? null
+    })),
+    preference: {
+      inAppEnabled: preference.inAppEnabled,
+      emailEnabled: preference.emailEnabled,
+      pushEnabled: preference.pushEnabled,
+      digestEnabled: preference.digestEnabled,
+      taskAssigned: preference.taskAssigned,
+      taskStatusChanged: preference.taskStatusChanged,
+      kpiAlerts: preference.kpiAlerts,
+      reviewReminders: preference.reviewReminders,
+      weeklySummary: preference.weeklySummary,
+      quietHoursStart: preference.quietHoursStart ?? "",
+      quietHoursEnd: preference.quietHoursEnd ?? "",
+      webhookUrl: preference.webhookUrl ?? ""
+    }
+  } satisfies NotificationOverview;
+}
+
+export async function markNotificationRead(notificationId: string) {
+  await ensureSeeded();
+  const currentUser = await getCurrentUser();
+
+  await prisma.notification.updateMany({
+    where: {
+      id: notificationId,
+      userId: currentUser.id
+    },
+    data: {
+      status: NotificationStatus.READ,
+      readAt: new Date()
+    }
+  });
+}
+
+export async function updateNotificationPreference(input: {
+  inAppEnabled: boolean;
+  emailEnabled: boolean;
+  pushEnabled: boolean;
+  digestEnabled: boolean;
+  taskAssigned: boolean;
+  taskStatusChanged: boolean;
+  kpiAlerts: boolean;
+  reviewReminders: boolean;
+  weeklySummary: boolean;
+  quietHoursStart: string;
+  quietHoursEnd: string;
+  webhookUrl: string;
+}) {
+  await ensureSeeded();
+  const currentUser = await getCurrentUser();
+
+  await prisma.userNotificationPreference.upsert({
+    where: { userId: currentUser.id },
+    update: {
+      inAppEnabled: input.inAppEnabled,
+      emailEnabled: input.emailEnabled,
+      pushEnabled: input.pushEnabled,
+      digestEnabled: input.digestEnabled,
+      taskAssigned: input.taskAssigned,
+      taskStatusChanged: input.taskStatusChanged,
+      kpiAlerts: input.kpiAlerts,
+      reviewReminders: input.reviewReminders,
+      weeklySummary: input.weeklySummary,
+      quietHoursStart: input.quietHoursStart || null,
+      quietHoursEnd: input.quietHoursEnd || null,
+      webhookUrl: input.webhookUrl || null
+    },
+    create: {
+      userId: currentUser.id,
+      inAppEnabled: input.inAppEnabled,
+      emailEnabled: input.emailEnabled,
+      pushEnabled: input.pushEnabled,
+      digestEnabled: input.digestEnabled,
+      taskAssigned: input.taskAssigned,
+      taskStatusChanged: input.taskStatusChanged,
+      kpiAlerts: input.kpiAlerts,
+      reviewReminders: input.reviewReminders,
+      weeklySummary: input.weeklySummary,
+      quietHoursStart: input.quietHoursStart || null,
+      quietHoursEnd: input.quietHoursEnd || null,
+      webhookUrl: input.webhookUrl || null
+    }
+  });
+}
+
+export async function getAutomationOverview() {
+  await ensureSeeded();
+  const currentUser = await getCurrentUser();
+
+  if (!currentUser.permissions?.includes("automation.manage")) {
+    return {
+      currentUser,
+      rules: [],
+      executions: [],
+      users: []
+    } satisfies AutomationOverview;
+  }
+
+  const [rules, executions, users] = await Promise.all([
+    prisma.automationRule.findMany({
+      include: {
+        runAsUser: {
+          include: {
+            department: true,
+            roles: true
+          }
+        }
+      },
+      orderBy: { createdAt: "asc" }
+    }),
+    prisma.automationExecution.findMany({
+      include: {
+        rule: true
+      },
+      orderBy: { createdAt: "desc" },
+      take: 20
+    }),
+    getUsers()
+  ]);
+
+  return {
+    currentUser,
+    rules: rules.map((rule) => ({
+      id: rule.id,
+      name: rule.name,
+      description: rule.description ?? "",
+      triggerType: rule.triggerType,
+      actionType: rule.actionType,
+      isActive: rule.isActive,
+      isSystem: rule.isSystem,
+      cronExpression: rule.cronExpression ?? "",
+      lastRunAt: rule.lastRunAt?.toISOString() ?? null,
+      runAsUserName: rule.runAsUser ? mapUser(rule.runAsUser).name : "System",
+      conditionSummary: summarizeAutomationCondition(rule.conditionConfig),
+      actionSummary: summarizeAutomationAction(rule.actionConfig)
+    })),
+    executions: executions.map((execution) => ({
+      id: execution.id,
+      ruleId: execution.ruleId,
+      ruleName: execution.rule.name,
+      status: execution.status,
+      resultSummary: execution.resultSummary ?? "",
+      errorMessage: execution.errorMessage ?? "",
+      createdAt: execution.createdAt.toISOString()
+    })),
+    users
+  } satisfies AutomationOverview;
+}
+
+export async function createAutomationRule(input: {
+  name: string;
+  description: string;
+  triggerType: keyof typeof AutomationTriggerType;
+  actionType: keyof typeof AutomationActionType;
+  audience: string;
+  titleTemplate: string;
+  messageTemplate: string;
+  conditionField?: string;
+  conditionValue?: string;
+  runAsUserId?: string;
+  cronExpression?: string;
+}) {
+  const currentUser = await assertPermission("automation.manage");
+  const rawCurrentUser = await prisma.user.findUniqueOrThrow({
+    where: { id: currentUser.id }
+  });
+
+  const conditionConfig =
+    input.conditionField && input.conditionValue
+      ? JSON.stringify({
+          [input.conditionField]:
+            Number(input.conditionValue) || input.conditionValue
+        })
+      : null;
+
+  await prisma.automationRule.create({
+    data: {
+      orgId: rawCurrentUser.orgId,
+      name: input.name,
+      description: input.description,
+      triggerType: input.triggerType,
+      actionType: input.actionType,
+      conditionConfig,
+      actionConfig: JSON.stringify({
+        audience: input.audience,
+        channel:
+          input.actionType === "SEND_EMAIL"
+            ? "EMAIL"
+            : input.actionType === "CALL_WEBHOOK"
+              ? "WEBHOOK"
+              : "IN_APP",
+        titleTemplate: input.titleTemplate,
+        messageTemplate: input.messageTemplate
+      }),
+      runAsUserId: input.runAsUserId || rawCurrentUser.id,
+      cronExpression: input.cronExpression || null
+    }
+  });
+}
+
+export async function toggleAutomationRule(ruleId: string) {
+  await assertPermission("automation.manage");
+  const rule = await prisma.automationRule.findUniqueOrThrow({
+    where: { id: ruleId }
+  });
+
+  await prisma.automationRule.update({
+    where: { id: ruleId },
+    data: {
+      isActive: !rule.isActive
+    }
+  });
+}
+
+export async function runAutomationRuleManually(ruleId: string) {
+  const currentUser = await assertPermission("automation.manage");
+  const rawCurrentUser = await prisma.user.findUniqueOrThrow({
+    where: { id: currentUser.id }
+  });
+  const rule = await prisma.automationRule.findUniqueOrThrow({
+    where: { id: ruleId }
+  });
+
+  const payload = {
+    taskId: "manual-preview",
+    taskTitle: "Manual automation preview",
+    projectId: "manual-project",
+    projectName: "Manual preview",
+    assigneeId: currentUser.id,
+    reporterId: currentUser.id,
+    assignmentId: "manual-assignment",
+    kpiName: "Manual KPI preview",
+    score: 45,
+    periodLabel: "Preview",
+    ownerId: currentUser.id,
+    approverId: currentUser.id,
+    cycleId: "manual-cycle",
+    cycleName: "Manual review preview",
+    participantIds: [currentUser.id],
+    entityType: "automation-rule",
+    entityId: ruleId,
+    actionUrl: "/automations"
+  };
+
+  try {
+    if (!matchesAutomationCondition(rule.conditionConfig, payload)) {
+      await prisma.automationExecution.create({
+        data: {
+          ruleId: rule.id,
+          orgId: rawCurrentUser.orgId,
+          status: AutomationExecutionStatus.SKIPPED,
+          triggerPayload: JSON.stringify(payload),
+          resultSummary: "Manual preview skipped because condition did not match."
+        }
+      });
+      return;
+    }
+
+    const resultSummary = await executeAutomationRule(rule, payload);
+    await prisma.automationExecution.create({
+      data: {
+        ruleId: rule.id,
+        orgId: rawCurrentUser.orgId,
+        status: AutomationExecutionStatus.SUCCESS,
+        triggerPayload: JSON.stringify(payload),
+        resultSummary
+      }
+    });
+    await prisma.automationRule.update({
+      where: { id: rule.id },
+      data: { lastRunAt: new Date() }
+    });
+  } catch (error) {
+    await prisma.automationExecution.create({
+      data: {
+        ruleId: rule.id,
+        orgId: rawCurrentUser.orgId,
+        status: AutomationExecutionStatus.FAILED,
+        triggerPayload: JSON.stringify(payload),
+        resultSummary: "Manual preview failed.",
+        errorMessage: error instanceof Error ? error.message : "Unknown automation error"
+      }
+    });
+  }
 }
 
 export async function getReportsOverview() {
@@ -1481,6 +2225,24 @@ export async function submitKpiCheckIn(input: {
       status: assignment.status === "PENDING_APPROVAL" ? "PENDING_APPROVAL" : "ACTIVE"
     }
   });
+
+  if (trafficLight === "RED") {
+    await runAutomationTrigger({
+      orgId: assignment.kpi.orgId,
+      triggerType: AutomationTriggerType.KPI_BELOW_THRESHOLD,
+      payload: {
+        assignmentId: assignment.id,
+        kpiName: assignment.kpi.name,
+        score,
+        periodLabel: assignment.periodLabel,
+        ownerId: assignment.ownerId,
+        approverId: assignment.approverId,
+        entityType: "kpi-assignment",
+        entityId: assignment.id,
+        actionUrl: "/kpi"
+      }
+    });
+  }
 }
 
 export async function approveKpiAssignment(input: {
