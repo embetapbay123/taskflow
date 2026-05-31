@@ -1,12 +1,30 @@
 import "dotenv/config";
 import bcrypt from "bcryptjs";
-import { PrismaClient, ProjectHealth, ProjectMemberRole, ProjectStatus, TaskPriority, TaskStatusCategory, UserRoleType, WorkflowMode, KpiDirection, KpiCalculationType, KpiFrequency, KpiAssignmentStatus } from "@prisma/client";
+import prismaPkg from "@prisma/client";
+
+const {
+  PrismaClient,
+  ProjectHealth,
+  ProjectMemberRole,
+  ProjectStatus,
+  TaskPriority,
+  TaskStatusCategory,
+  UserRoleType,
+  WorkflowMode,
+  KpiDirection,
+  KpiCalculationType,
+  KpiFrequency,
+  KpiAssignmentStatus,
+  KpiCheckInConfidence,
+  KpiTrafficLight
+} = prismaPkg;
 
 const prisma = new PrismaClient();
 
 async function main() {
   const defaultPassword = await bcrypt.hash("Taskflow123!", 10);
 
+  await prisma.kpiCheckIn.deleteMany();
   await prisma.kpiAssignment.deleteMany();
   await prisma.kpi.deleteMany();
   await prisma.kpiCategory.deleteMany();
@@ -349,7 +367,7 @@ async function main() {
     }
   });
 
-  await prisma.kpiAssignment.createMany({
+  const assignments = await prisma.kpiAssignment.createManyAndReturn({
     data: [
       {
         kpiId: releaseKpi.id,
@@ -360,7 +378,8 @@ async function main() {
         currentValue: 76,
         score: 84,
         weight: 35,
-        status: KpiAssignmentStatus.ACTIVE
+        status: KpiAssignmentStatus.ACTIVE,
+        lastCheckInAt: new Date("2026-05-30")
       },
       {
         kpiId: reviewKpi.id,
@@ -372,6 +391,44 @@ async function main() {
         score: 43,
         weight: 25,
         status: KpiAssignmentStatus.PENDING_APPROVAL
+      }
+    ]
+  });
+
+  await prisma.kpiCheckIn.createMany({
+    data: [
+      {
+        assignmentId: assignments[0].id,
+        userId: leQuan.id,
+        value: 72,
+        progress: 80,
+        confidence: KpiCheckInConfidence.HIGH,
+        note: "Da hoan thanh phan lon list/filter, can chot responsive va edge cases.",
+        trafficLight: KpiTrafficLight.YELLOW,
+        scoreSnapshot: 80,
+        createdAt: new Date("2026-05-23")
+      },
+      {
+        assignmentId: assignments[0].id,
+        userId: leQuan.id,
+        value: 76,
+        progress: 84,
+        confidence: KpiCheckInConfidence.HIGH,
+        note: "Tien do on, can merge kanban va timeline de dat target tuan.",
+        trafficLight: KpiTrafficLight.YELLOW,
+        scoreSnapshot: 84,
+        createdAt: new Date("2026-05-30")
+      },
+      {
+        assignmentId: assignments[1].id,
+        userId: yenNhi.id,
+        value: 41,
+        progress: 43,
+        confidence: KpiCheckInConfidence.MEDIUM,
+        note: "Dang cho feedback de chot approval flow truoc khi rollout.",
+        trafficLight: KpiTrafficLight.RED,
+        scoreSnapshot: 43,
+        createdAt: new Date("2026-05-28")
       }
     ]
   });

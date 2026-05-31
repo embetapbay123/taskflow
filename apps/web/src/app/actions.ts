@@ -3,7 +3,7 @@
 import { revalidatePath } from "next/cache";
 import { redirect } from "next/navigation";
 import { signInWithPassword, signOutSession } from "@/lib/auth";
-import { createProject, createTask } from "@/lib/repository";
+import { createKpiAssignment, createProject, createTask } from "@/lib/repository";
 import type { Priority } from "@/lib/types";
 
 export async function loginAction(formData: FormData) {
@@ -71,4 +71,28 @@ export async function createTaskAction(formData: FormData) {
   revalidatePath("/projects");
   revalidatePath(`/projects/${projectId}`);
   revalidatePath("/my-tasks");
+}
+
+export async function createKpiAssignmentAction(formData: FormData) {
+  const kpiId = String(formData.get("kpiId") ?? "").trim();
+  const ownerId = String(formData.get("ownerId") ?? "").trim();
+  const approverId = String(formData.get("approverId") ?? "").trim();
+  const periodLabel = String(formData.get("periodLabel") ?? "").trim();
+  const targetValue = Number(formData.get("targetValue") ?? 0);
+  const weight = Number(formData.get("weight") ?? 0);
+
+  if (!kpiId || !ownerId || !approverId || !periodLabel) {
+    return;
+  }
+
+  await createKpiAssignment({
+    kpiId,
+    ownerId,
+    approverId,
+    periodLabel,
+    targetValue: Number.isFinite(targetValue) ? targetValue : 0,
+    weight: Number.isFinite(weight) ? weight : 0
+  });
+
+  revalidatePath("/kpi");
 }

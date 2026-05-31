@@ -88,6 +88,18 @@ enum KpiAssignmentStatus {
   COMPLETED
 }
 
+enum KpiCheckInConfidence {
+  LOW
+  MEDIUM
+  HIGH
+}
+
+enum KpiTrafficLight {
+  RED
+  YELLOW
+  GREEN
+}
+
 model Organization {
   id          String       @id @default(cuid())
   name        String
@@ -162,6 +174,7 @@ model User {
   kpiAssignments KpiAssignment[] @relation("KpiAssignmentOwner")
   approvals     KpiAssignment[] @relation("KpiAssignmentApprover")
   leadingDepartments Department[] @relation("DepartmentHead")
+  kpiCheckIns   KpiCheckIn[]
 }
 
 model UserRole {
@@ -357,10 +370,26 @@ model KpiAssignment {
   score          Float                @default(0)
   weight         Float                @default(0)
   status         KpiAssignmentStatus  @default(DRAFT)
+  lastCheckInAt  DateTime?
   createdAt      DateTime             @default(now())
   updatedAt      DateTime             @updatedAt
   kpi            Kpi                  @relation(fields: [kpiId], references: [id], onDelete: Cascade)
   owner          User                 @relation("KpiAssignmentOwner", fields: [ownerId], references: [id], onDelete: Cascade)
   approver       User?                @relation("KpiAssignmentApprover", fields: [approverId], references: [id])
+  checkIns       KpiCheckIn[]
 }
 
+model KpiCheckIn {
+  id             String               @id @default(cuid())
+  assignmentId   String
+  userId         String
+  value          Float
+  progress       Float
+  confidence     KpiCheckInConfidence @default(MEDIUM)
+  note           String?
+  trafficLight   KpiTrafficLight
+  scoreSnapshot  Float
+  createdAt      DateTime             @default(now())
+  assignment     KpiAssignment        @relation(fields: [assignmentId], references: [id], onDelete: Cascade)
+  user           User                 @relation(fields: [userId], references: [id], onDelete: Cascade)
+}

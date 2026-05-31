@@ -1,4 +1,13 @@
-import { ProjectHealth, TaskDependencyType, TaskPriority, TaskStatusCategory } from "@prisma/client";
+import {
+  KpiAssignmentStatus,
+  KpiCheckInConfidence,
+  KpiDirection,
+  KpiTrafficLight,
+  ProjectHealth,
+  TaskDependencyType,
+  TaskPriority,
+  TaskStatusCategory
+} from "@prisma/client";
 import { getCurrentUserRecord } from "@/lib/auth";
 import { prisma } from "@/lib/prisma";
 import type { Locale, Priority, Project, Task, TaskStatus, User } from "@/lib/types";
@@ -13,6 +22,52 @@ type DashboardData = {
     averageScore: number;
     pendingApprovals: number;
   };
+};
+
+type KpiOverview = {
+  currentUser: User;
+  categories: {
+    id: string;
+    name: string;
+    color: string | null;
+  }[];
+  kpis: {
+    id: string;
+    name: string;
+    description: string | null;
+    categoryName: string | null;
+    departmentName: string | null;
+    updateFrequency: string;
+    calculationType: string;
+    unit: string | null;
+  }[];
+  assignments: {
+    id: string;
+    kpiId: string;
+    kpiName: string;
+    status: string;
+    owner: User;
+    approver: User | null;
+    periodLabel: string;
+    targetValue: number;
+    currentValue: number;
+    score: number;
+    weight: number;
+    trafficLight: "RED" | "YELLOW" | "GREEN";
+    latestNote: string;
+    checkIns: {
+      id: string;
+      value: number;
+      progress: number;
+      confidence: string;
+      note: string;
+      trafficLight: string;
+      scoreSnapshot: number;
+      createdAt: string;
+      userId: string;
+    }[];
+  }[];
+  users: User[];
 };
 
 function mapRole(position?: string | null, level?: string | null) {
@@ -74,6 +129,32 @@ function safeParseArray(value?: string | null) {
   } catch {
     return [];
   }
+}
+
+function computeScore(
+  currentValue: number,
+  targetValue: number,
+  direction: KpiDirection
+) {
+  if (targetValue <= 0) {
+    return 0;
+  }
+
+  if (direction === "LOWER") {
+    return Math.max(0, Math.min(100, Math.round((targetValue / Math.max(currentValue, 0.0001)) * 100)));
+  }
+
+  return Math.max(0, Math.min(100, Math.round((currentValue / targetValue) * 100)));
+}
+
+function computeTrafficLight(score: number): "RED" | "YELLOW" | "GREEN" {
+  if (score >= 85) {
+    return "GREEN";
+  }
+  if (score >= 60) {
+    return "YELLOW";
+  }
+  return "RED";
 }
 
 export async function ensureSeeded() {
@@ -292,7 +373,8 @@ export async function getOrganizationOverview() {
 export async function getKpiOverview() {
   await ensureSeeded();
 
-  const [categories, kpis, assignments] = await Promise.all([
+  const [currentUser, categories, kpis, assignments, users] = await Promise.all([
+    getCurrentUser(),
     prisma.kpiCategory.findMany({ orderBy: { name: "asc" } }),
     prisma.kpi.findMany({
       include: {
@@ -304,15 +386,71 @@ export async function getKpiOverview() {
     }),
     prisma.kpiAssignment.findMany({
       include: {
-        kpi: true,
+        kpi: {
+          include: {
+            category: true
+          }
+        },
         owner: { include: { department: true } },
-        approver: { include: { department: true } }
+        approver: { include: { department: true } },
+        checkIns: {
+          orderBy: { createdAt: "desc" }
+        }
       },
       orderBy: { createdAt: "asc" }
-    })
+    }),
+    getUsers()
   ]);
 
-  return { categories, kpis, assignments };
+  return {
+    currentUser,
+    categories: categories.map((category) => ({
+      id: category.id,
+      name: category.name,
+      color: category.color
+    })),
+    kpis: kpis.map((kpi) => ({
+      id: kpi.id,
+      name: kpi.name,
+      description: kpi.description,
+      categoryName: kpi.category?.name ?? null,
+      departmentName: kpi.department?.name ?? null,
+      updateFrequency: kpi.updateFrequency,
+      calculationType: kpi.calculationType,
+      unit: kpi.unitSymbol ?? kpi.unit ?? null
+    })),
+    assignments: assignments.map((assignment) => {
+      const latest = assignment.checkIns[0];
+      const trafficLight = latest?.trafficLight ?? computeTrafficLight(assignment.score);
+      return {
+        id: assignment.id,
+        kpiId: assignment.kpiId,
+        kpiName: assignment.kpi.name,
+        status: assignment.status,
+        owner: mapUser(assignment.owner),
+        approver: assignment.approver ? mapUser(assignment.approver) : null,
+        periodLabel: assignment.periodLabel,
+        targetValue: assignment.targetValue,
+        currentValue: assignment.currentValue,
+        score: assignment.score,
+        weight: assignment.weight,
+        trafficLight,
+        latestNote: latest?.note ?? "",
+        checkIns: assignment.checkIns.map((checkIn) => ({
+          id: checkIn.id,
+          value: checkIn.value,
+          progress: checkIn.progress,
+          confidence: checkIn.confidence,
+          note: checkIn.note ?? "",
+          trafficLight: checkIn.trafficLight,
+          scoreSnapshot: checkIn.scoreSnapshot,
+          createdAt: checkIn.createdAt.toISOString(),
+          userId: checkIn.userId
+        }))
+      };
+    }),
+    users
+  } satisfies KpiOverview;
 }
 
 export async function createProject(input: {
@@ -498,4 +636,92 @@ export async function addTaskDependency(input: {
 
 export async function getDictionary(locale: Locale = "vi") {
   return locale;
+}
+
+export async function createKpiAssignment(input: {
+  kpiId: string;
+  ownerId: string;
+  approverId: string;
+  periodLabel: string;
+  targetValue: number;
+  weight: number;
+}) {
+  await ensureSeeded();
+
+  await prisma.kpiAssignment.create({
+    data: {
+      kpiId: input.kpiId,
+      ownerId: input.ownerId,
+      approverId: input.approverId,
+      periodLabel: input.periodLabel,
+      targetValue: input.targetValue,
+      currentValue: 0,
+      score: 0,
+      weight: input.weight,
+      status: KpiAssignmentStatus.PENDING_APPROVAL
+    }
+  });
+}
+
+export async function submitKpiCheckIn(input: {
+  assignmentId: string;
+  userId: string;
+  value: number;
+  note: string;
+  confidence: "LOW" | "MEDIUM" | "HIGH";
+}) {
+  await ensureSeeded();
+
+  const assignment = await prisma.kpiAssignment.findUniqueOrThrow({
+    where: { id: input.assignmentId },
+    include: { kpi: true }
+  });
+
+  const score = computeScore(input.value, assignment.targetValue, assignment.kpi.direction);
+  const trafficLight = computeTrafficLight(score);
+
+  await prisma.kpiCheckIn.create({
+    data: {
+      assignmentId: input.assignmentId,
+      userId: input.userId,
+      value: input.value,
+      progress: score,
+      confidence: input.confidence as KpiCheckInConfidence,
+      note: input.note,
+      trafficLight: trafficLight as KpiTrafficLight,
+      scoreSnapshot: score
+    }
+  });
+
+  await prisma.kpiAssignment.update({
+    where: { id: input.assignmentId },
+    data: {
+      currentValue: input.value,
+      score,
+      lastCheckInAt: new Date(),
+      status: assignment.status === "PENDING_APPROVAL" ? "PENDING_APPROVAL" : "ACTIVE"
+    }
+  });
+}
+
+export async function approveKpiAssignment(input: {
+  assignmentId: string;
+  approverId: string;
+}) {
+  await ensureSeeded();
+
+  const assignment = await prisma.kpiAssignment.findUniqueOrThrow({
+    where: { id: input.assignmentId }
+  });
+
+  if (assignment.approverId !== input.approverId) {
+    throw new Error("Only the assigned approver can approve this KPI assignment.");
+  }
+
+  await prisma.kpiAssignment.update({
+    where: { id: input.assignmentId },
+    data: {
+      status: "ACTIVE"
+    }
+  });
 }
