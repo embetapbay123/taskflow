@@ -303,6 +303,7 @@ export function ReportsWorkspace(props: ReportsWorkspaceProps) {
           <select className="select" value={exportFormat} onChange={(event) => setExportFormat(event.target.value)}>
             <option value="JSON">JSON</option>
             <option value="CSV">CSV</option>
+            <option value="EXCEL">Excel</option>
           </select>
           <button type="button" className="button" onClick={() => void createExport()}>
             Tạo export

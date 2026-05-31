@@ -1,66 +1,31 @@
 "use client";
 
-import { useState } from "react";
+import { useMemo, useState } from "react";
 import { createKeyResultAction, createObjectiveAction } from "@/app/actions";
 import { Card, ProgressBar, SectionTitle } from "@/components/ui";
+import { LineChart, RadarChart } from "@/components/charts";
 import type { User } from "@/lib/types";
 
 type OkrWorkspaceProps = {
   currentUser: User;
-  periods: {
-    id: string;
-    name: string;
-    type: string;
-    startDate: string;
-    endDate: string;
-  }[];
+  periods: { id: string; name: string; type: string; startDate: string; endDate: string }[];
   objectives: {
-    id: string;
-    title: string;
-    description: string;
-    status: string;
-    progress: number;
+    id: string; title: string; description: string; status: string; progress: number;
     health: "RED" | "YELLOW" | "GREEN";
-    owner: User;
-    approver: User | null;
-    parentId: string | null;
-    periodName: string;
-    departmentName: string;
+    owner: User; approver: User | null; parentId: string | null;
+    periodName: string; departmentName: string;
     keyResults: {
-      id: string;
-      title: string;
-      description: string;
-      targetValue: number;
-      currentValue: number;
-      unit: string;
-      progress: number;
-      health: "RED" | "YELLOW" | "GREEN";
-      linkedKpiId: string | null;
-      linkedKpiName: string | null;
-      checkIns: {
-        id: string;
-        value: number;
-        progress: number;
-        confidence: string;
-        note: string;
-        health: string;
-        createdAt: string;
-        userId: string;
-      }[];
-      linkedTasks: {
-        id: string;
-        title: string;
-      }[];
+      id: string; title: string; description: string; targetValue: number; currentValue: number;
+      unit: string; progress: number; health: "RED" | "YELLOW" | "GREEN";
+      linkedKpiId: string | null; linkedKpiName: string | null;
+      checkIns: { id: string; value: number; progress: number; confidence: string; note: string; health: string; createdAt: string; userId: string; }[];
+      linkedTasks: { id: string; title: string; }[];
     }[];
   }[];
   users: User[];
 };
 
-const tone: Record<string, string> = {
-  GREEN: "var(--success)",
-  YELLOW: "var(--warning)",
-  RED: "var(--danger)"
-};
+const tone: Record<string, string> = { GREEN: "var(--success)", YELLOW: "var(--warning)", RED: "var(--danger)" };
 
 export function OkrWorkspace(props: OkrWorkspaceProps) {
   const [objectives, setObjectives] = useState(props.objectives);
@@ -69,135 +34,102 @@ export function OkrWorkspace(props: OkrWorkspaceProps) {
   const [valueDraft, setValueDraft] = useState("");
   const [noteDraft, setNoteDraft] = useState("");
   const [confidenceDraft, setConfidenceDraft] = useState<"LOW" | "MEDIUM" | "HIGH">("MEDIUM");
+  const [showAlignment, setShowAlignment] = useState(false);
 
-  const activeObjective = objectives.find((objective) => objective.id === activeObjectiveId) ?? objectives[0];
-  const activeKeyResult =
-    activeObjective?.keyResults.find((keyResult) => keyResult.id === activeKeyResultId) ??
-    activeObjective?.keyResults[0];
+  const activeObjective = objectives.find((o) => o.id === activeObjectiveId) ?? objectives[0];
+  const activeKeyResult = activeObjective?.keyResults.find((kr) => kr.id === activeKeyResultId) ?? activeObjective?.keyResults[0];
+
+  const radarData = useMemo(() => {
+    if (!activeObjective) return [];
+    return activeObjective.keyResults.map((kr) => ({ category: kr.title.slice(0, 20), score: kr.progress }));
+  }, [activeObjective]);
+
+  const alignmentTree = useMemo(() => {
+    const roots = objectives.filter((o) => !o.parentId);
+    const children = (parentId: string) => objectives.filter((o) => o.parentId === parentId);
+    return roots.map((r) => ({ ...r, children: children(r.id) }));
+  }, [objectives]);
 
   async function handleCheckIn() {
-    if (!activeKeyResult || !valueDraft) {
-      return;
-    }
-
+    if (!activeKeyResult || !valueDraft) return;
     const value = Number(valueDraft);
     await fetch(`/api/okr/key-results/${activeKeyResult.id}/check-ins`, {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({
-        value,
-        note: noteDraft,
-        confidence: confidenceDraft
-      })
+      method: "POST", headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ value, note: noteDraft, confidence: confidenceDraft })
     });
-
     const progress = Math.max(0, Math.min(100, Math.round((value / Math.max(activeKeyResult.targetValue, 1)) * 100)));
     const health: "RED" | "YELLOW" | "GREEN" = progress >= 85 ? "GREEN" : progress >= 60 ? "YELLOW" : "RED";
-
-    setObjectives((current) =>
-      current.map((objective) => {
-        if (objective.id !== activeObjective?.id) {
-          return objective;
-        }
-
-        const nextKeyResults = objective.keyResults.map((kr) =>
-          kr.id === activeKeyResult.id
-            ? {
-                ...kr,
-                currentValue: value,
-                progress,
-                health,
-                checkIns: [
-                  {
-                    id: `okr-${Date.now()}`,
-                    value,
-                    progress,
-                    confidence: confidenceDraft,
-                    note: noteDraft,
-                    health,
-                    createdAt: new Date().toISOString(),
-                    userId: props.currentUser.id
-                  },
-                  ...kr.checkIns
-                ]
-              }
-            : kr
-        );
-
-        const objectiveProgress =
-          nextKeyResults.length === 0
-            ? 0
-            : Math.round(nextKeyResults.reduce((sum, kr) => sum + kr.progress, 0) / nextKeyResults.length);
-
-        return {
-          ...objective,
-          progress: objectiveProgress,
-          health: (objectiveProgress >= 85 ? "GREEN" : objectiveProgress >= 60 ? "YELLOW" : "RED") as "RED" | "YELLOW" | "GREEN",
-          keyResults: nextKeyResults
-        };
-      })
-    );
-
-    setValueDraft("");
-    setNoteDraft("");
-    setConfidenceDraft("MEDIUM");
+    setObjectives((current) => current.map((obj) => {
+      if (obj.id !== activeObjective?.id) return obj;
+      const nextKR = obj.keyResults.map((kr) => kr.id === activeKeyResult.id
+        ? { ...kr, currentValue: value, progress, health, checkIns: [{ id: `okr-${Date.now()}`, value, progress, confidence: confidenceDraft, note: noteDraft, health, createdAt: new Date().toISOString(), userId: props.currentUser.id }, ...kr.checkIns] }
+        : kr);
+      const avg = nextKR.length === 0 ? 0 : Math.round(nextKR.reduce((s, kr) => s + kr.progress, 0) / nextKR.length);
+      return { ...obj, progress: avg, health: (avg >= 85 ? "GREEN" : avg >= 60 ? "YELLOW" : "RED") as "RED" | "YELLOW" | "GREEN", keyResults: nextKR };
+    }));
+    setValueDraft(""); setNoteDraft(""); setConfidenceDraft("MEDIUM");
   }
 
   return (
     <div className="page-grid">
       <Card>
-        <SectionTitle>OKR periods</SectionTitle>
+        <div className="toolbar">
+          <SectionTitle>OKR periods</SectionTitle>
+          <button type="button" className="ghost-button" onClick={() => setShowAlignment(!showAlignment)}>
+            {showAlignment ? "Hide" : "Show"} alignment
+          </button>
+        </div>
         <div className="project-grid">
-          {props.periods.map((period) => (
-            <div key={period.id} className="task-card">
-              <strong>{period.name}</strong>
-              <div className="muted">{period.type}</div>
-              <div className="muted">
-                {new Date(period.startDate).toLocaleDateString("vi-VN")} - {new Date(period.endDate).toLocaleDateString("vi-VN")}
-              </div>
+          {props.periods.map((p) => (
+            <div key={p.id} className="task-card">
+              <strong>{p.name}</strong>
+              <div className="muted">{p.type}</div>
+              <div className="muted">{new Date(p.startDate).toLocaleDateString("vi-VN")} - {new Date(p.endDate).toLocaleDateString("vi-VN")}</div>
             </div>
           ))}
         </div>
       </Card>
 
+      {showAlignment && (
+        <Card>
+          <SectionTitle>Alignment map</SectionTitle>
+          {alignmentTree.map((root) => (
+            <div key={root.id} className="task-card" style={{ borderLeft: `4px solid ${tone[root.health]}` }}>
+              <div className="row"><strong>{root.title}</strong><span className="tag">{root.health}</span></div>
+              <ProgressBar value={root.progress} />
+              <div className="muted">Owner {root.owner.name} · {root.periodName}</div>
+              {root.children.map((child) => (
+                <div key={child.id} className="task-card" style={{ marginLeft: 24, marginTop: 8, borderLeft: `4px solid ${tone[child.health]}` }}>
+                  <div className="row"><strong>{child.title}</strong><span className="tag">{child.health}</span></div>
+                  <ProgressBar value={child.progress} />
+                  <div className="muted">Owner {child.owner.name} · {child.departmentName}</div>
+                </div>
+              ))}
+            </div>
+          ))}
+        </Card>
+      )}
+
       <Card>
         <SectionTitle>Tạo objective</SectionTitle>
         <form action={createObjectiveAction} className="project-grid">
           <select className="select" name="periodId" defaultValue={props.periods[0]?.id}>
-            {props.periods.map((period) => (
-              <option key={period.id} value={period.id}>
-                {period.name}
-              </option>
-            ))}
+            {props.periods.map((p) => <option key={p.id} value={p.id}>{p.name}</option>)}
           </select>
           <select className="select" name="ownerId" defaultValue={props.currentUser.id}>
-            {props.users.map((user) => (
-              <option key={user.id} value={user.id}>
-                {user.name}
-              </option>
-            ))}
+            {props.users.map((u) => <option key={u.id} value={u.id}>{u.name}</option>)}
           </select>
           <select className="select" name="approverId" defaultValue={props.users[0]?.id}>
-            {props.users.map((user) => (
-              <option key={user.id} value={user.id}>
-                {user.name}
-              </option>
-            ))}
+            {props.users.map((u) => <option key={u.id} value={u.id}>{u.name}</option>)}
           </select>
-          <input className="input" name="departmentId" placeholder="DepartmentId (optional)" />
+          <input className="input" name="departmentId" placeholder="DepartmentId" />
           <select className="select" name="parentId" defaultValue="">
-            <option value="">No parent objective</option>
-            {props.objectives.map((objective) => (
-              <option key={objective.id} value={objective.id}>
-                {objective.title}
-              </option>
-            ))}
+            <option value="">No parent</option>
+            {props.objectives.map((o) => <option key={o.id} value={o.id}>{o.title}</option>)}
           </select>
           <input className="input" name="title" placeholder="Objective title" />
-          <input className="input" name="description" placeholder="Objective description" />
-          <button className="button" type="submit">
-            Tạo objective
-          </button>
+          <input className="input" name="description" placeholder="Description" />
+          <button className="button" type="submit">Create</button>
         </form>
       </Card>
 
@@ -205,96 +137,59 @@ export function OkrWorkspace(props: OkrWorkspaceProps) {
         <SectionTitle>Tạo key result</SectionTitle>
         <form action={createKeyResultAction} className="project-grid">
           <select className="select" name="objectiveId" defaultValue={props.objectives[0]?.id}>
-            {props.objectives.map((objective) => (
-              <option key={objective.id} value={objective.id}>
-                {objective.title}
-              </option>
-            ))}
+            {props.objectives.map((o) => <option key={o.id} value={o.id}>{o.title}</option>)}
           </select>
           <input className="input" name="title" placeholder="Key result title" />
-          <input className="input" name="description" placeholder="Key result description" />
-          <input className="input" type="number" name="targetValue" defaultValue={100} placeholder="Target value" />
-          <input className="input" name="unit" placeholder="% / users / deals" defaultValue="%" />
-          <input className="input" name="linkedKpiId" placeholder="Linked KPI ID (optional)" />
-          <button className="button" type="submit">
-            Tạo key result
-          </button>
+          <input className="input" name="description" placeholder="Description" />
+          <input className="input" type="number" name="targetValue" defaultValue={100} />
+          <input className="input" name="unit" placeholder="%" defaultValue="%" />
+          <input className="input" name="linkedKpiId" placeholder="Linked KPI ID" />
+          <button className="button" type="submit">Create</button>
         </form>
       </Card>
 
       <div className="split-grid">
         <Card>
           <SectionTitle>Objectives</SectionTitle>
-          {objectives.map((objective) => (
-            <div
-              key={objective.id}
-              className="task-card"
-              onClick={() => {
-                setActiveObjectiveId(objective.id);
-                setActiveKeyResultId(objective.keyResults[0]?.id ?? "");
-              }}
-              style={{
-                cursor: "pointer",
-                outline: activeObjective?.id === objective.id ? "2px solid rgba(13,107,99,0.25)" : undefined
-              }}
-            >
-              <div className="row">
-                <strong>{objective.title}</strong>
-                <span className="tag" style={{ background: `${tone[objective.health]}22`, color: tone[objective.health] }}>
-                  {objective.health}
-                </span>
+          {alignmentTree.map((root) => (
+            <div key={root.id}>
+              <div className="task-card" onClick={() => { setActiveObjectiveId(root.id); setActiveKeyResultId(root.keyResults[0]?.id ?? ""); }}
+                style={{ cursor: "pointer", outline: activeObjective?.id === root.id ? "2px solid rgba(13,107,99,0.25)" : undefined, borderLeft: `4px solid ${tone[root.health]}` }}>
+                <div className="row"><strong>{root.title}</strong><span className="tag">{root.health}</span></div>
+                <ProgressBar value={root.progress} />
               </div>
-              <p className="muted">{objective.description}</p>
-              <div className="task-meta">
-                <span>{objective.periodName}</span>
-                <span>{objective.departmentName}</span>
-                <span>Owner {objective.owner.name}</span>
-                <span>{objective.parentId ? "Aligned" : "Top level"}</span>
-              </div>
-              <div style={{ marginTop: 12 }}>
-                <ProgressBar value={objective.progress} />
-              </div>
+              {root.children.map((child) => (
+                <div key={child.id} className="task-card" onClick={() => { setActiveObjectiveId(child.id); setActiveKeyResultId(child.keyResults[0]?.id ?? ""); }}
+                  style={{ marginLeft: 20, cursor: "pointer", outline: activeObjective?.id === child.id ? "2px solid rgba(13,107,99,0.25)" : undefined, borderLeft: `4px solid ${tone[child.health]}` }}>
+                  <div className="row"><strong>{child.title}</strong><span className="tag">{child.health}</span></div>
+                  <ProgressBar value={child.progress} />
+                </div>
+              ))}
             </div>
           ))}
         </Card>
 
         <Card>
           <SectionTitle>Key Results</SectionTitle>
-          {!activeObjective && <p className="muted">Chưa có objective.</p>}
+          {!activeObjective && <p className="muted">No objective selected.</p>}
           {activeObjective && (
             <div className="stack-sm">
               <div className="mini-card">
                 <strong>{activeObjective.title}</strong>
-                <p className="muted" style={{ marginBottom: 0 }}>{activeObjective.description}</p>
+                <p className="muted">{activeObjective.description}</p>
               </div>
 
+              {radarData.length > 0 && <RadarChart data={radarData} height={200} />}
+
               {activeObjective.keyResults.map((kr) => (
-                <div
-                  key={kr.id}
-                  className="task-card"
-                  onClick={() => setActiveKeyResultId(kr.id)}
-                  style={{
-                    cursor: "pointer",
-                    outline: activeKeyResult?.id === kr.id ? "2px solid rgba(13,107,99,0.25)" : undefined
-                  }}
-                >
-                  <div className="row">
-                    <strong>{kr.title}</strong>
-                    <span className="tag" style={{ background: `${tone[kr.health]}22`, color: tone[kr.health] }}>
-                      {kr.health}
-                    </span>
-                  </div>
-                  <p className="muted">{kr.description}</p>
-                  <div className="task-meta">
-                    <span>
-                      {kr.currentValue}/{kr.targetValue} {kr.unit}
-                    </span>
-                    <span>{kr.linkedKpiName ?? "No KPI link"}</span>
-                    <span>{kr.linkedTasks.length} linked tasks</span>
-                  </div>
-                  <div style={{ marginTop: 12 }}>
-                    <ProgressBar value={kr.progress} />
-                  </div>
+                <div key={kr.id} className="task-card" onClick={() => setActiveKeyResultId(kr.id)}
+                  style={{ cursor: "pointer", outline: activeKeyResult?.id === kr.id ? "2px solid rgba(13,107,99,0.25)" : undefined, borderLeft: `4px solid ${tone[kr.health]}` }}>
+                  <div className="row"><strong>{kr.title}</strong><span className="tag">{kr.health}</span></div>
+                  <div className="task-meta"><span>{kr.currentValue}/{kr.targetValue} {kr.unit}</span><span>{kr.linkedKpiName ?? "No KPI"}</span></div>
+                  <ProgressBar value={kr.progress} />
+                  {kr.checkIns.length > 0 && (
+                    <LineChart data={kr.checkIns.slice().reverse().map((c) => ({ label: new Date(c.createdAt).toLocaleDateString("vi-VN"), value: c.progress }))} height={80} />
+                  )}
                 </div>
               ))}
 
@@ -303,55 +198,18 @@ export function OkrWorkspace(props: OkrWorkspaceProps) {
                   <div className="divider" />
                   <strong>Weekly check-in</strong>
                   <div className="project-grid">
-                    <input
-                      className="input"
-                      type="number"
-                      value={valueDraft}
-                      onChange={(event) => setValueDraft(event.target.value)}
-                      placeholder="Current value"
-                    />
-                    <select
-                      className="select"
-                      value={confidenceDraft}
-                      onChange={(event) => setConfidenceDraft(event.target.value as "LOW" | "MEDIUM" | "HIGH")}
-                    >
-                      <option value="LOW">Low confidence</option>
-                      <option value="MEDIUM">Medium confidence</option>
-                      <option value="HIGH">High confidence</option>
+                    <input className="input" type="number" value={valueDraft} onChange={(e) => setValueDraft(e.target.value)} placeholder="Current value" />
+                    <select className="select" value={confidenceDraft} onChange={(e) => setConfidenceDraft(e.target.value as "LOW" | "MEDIUM" | "HIGH")}>
+                      <option value="LOW">Low</option><option value="MEDIUM">Medium</option><option value="HIGH">High</option>
                     </select>
-                    <input
-                      className="input"
-                      value={noteDraft}
-                      onChange={(event) => setNoteDraft(event.target.value)}
-                      placeholder="Check-in note"
-                    />
-                    <button
-                      type="button"
-                      className="button"
-                      disabled={activeObjective.owner.id !== props.currentUser.id}
-                      onClick={() => void handleCheckIn()}
-                    >
-                      Submit check-in
-                    </button>
+                    <input className="input" value={noteDraft} onChange={(e) => setNoteDraft(e.target.value)} placeholder="Note" />
+                    <button type="button" className="button" disabled={activeObjective.owner.id !== props.currentUser.id} onClick={() => void handleCheckIn()}>Submit</button>
                   </div>
-
                   <div className="divider" />
-                  <strong>Check-in history</strong>
-                  {activeKeyResult.checkIns.length === 0 && <p className="muted">Chưa có check-in.</p>}
-                  {activeKeyResult.checkIns.map((checkIn) => (
-                    <div key={checkIn.id} className="task-card">
-                      <div className="row">
-                        <strong>{new Date(checkIn.createdAt).toLocaleDateString("vi-VN")}</strong>
-                        <span className="tag" style={{ background: `${tone[checkIn.health]}22`, color: tone[checkIn.health] }}>
-                          {checkIn.health}
-                        </span>
-                      </div>
-                      <div className="task-meta">
-                        <span>Value {checkIn.value}</span>
-                        <span>Progress {checkIn.progress}%</span>
-                        <span>{checkIn.confidence}</span>
-                      </div>
-                      <p className="muted" style={{ marginBottom: 0 }}>{checkIn.note || "Không có ghi chú"}</p>
+                  {activeKeyResult.checkIns.map((c) => (
+                    <div key={c.id} className="task-card">
+                      <div className="row"><strong>{new Date(c.createdAt).toLocaleDateString("vi-VN")}</strong><span className="tag">{c.health}</span></div>
+                      <div className="task-meta"><span>Value {c.value}</span><span>Progress {c.progress}%</span><span>{c.confidence}</span></div>
                     </div>
                   ))}
                 </>

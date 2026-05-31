@@ -1,83 +1,79 @@
-import Link from "next/link";
 import { Topbar } from "@/components/topbar";
 import { Card, ProgressBar, SectionTitle } from "@/components/ui";
+import { BarChart, DonutChart } from "@/components/charts";
 import { getReportsOverview } from "@/lib/repository";
 
 export default async function AnalyticsPage() {
   const overview = await getReportsOverview();
 
+  const taskBreakdown = [
+    { name: "Done", value: overview.dashboard.completedTasks, color: "var(--success)" },
+    { name: "Open", value: overview.dashboard.totalTasks - overview.dashboard.completedTasks, color: "var(--accent)" }
+  ].filter((s) => s.value > 0);
+
+  const workloadData = overview.workload.slice(0, 8).map((w) => ({
+    label: w.userName.length > 10 ? w.userName.slice(0, 10) + "…" : w.userName,
+    value: w.openTasks
+  }));
+
   return (
     <>
-      <Topbar
-        title="Phân tích thực thi"
-        subtitle="Snapshot nhanh cho lãnh đạo và quản lý; báo cáo chi tiết và bonus simulation nằm trong report hub."
-        actions={
-          <Link href="/reports" className="button">
-            Mở Report Hub
-          </Link>
-        }
-      />
+      <Topbar title="Analytics" subtitle="Cross-module performance analytics" />
       <div className="page-grid">
         <Card>
-          <SectionTitle>Delivery snapshot</SectionTitle>
+          <SectionTitle>Overview</SectionTitle>
           <div className="stat-grid">
-            <div className="mini-card">
-              <div className="section-kicker">Tasks</div>
-              <div className="metric-value">{overview.dashboard.completedTasks}/{overview.dashboard.totalTasks}</div>
-              <div className="muted">Completed / total</div>
-            </div>
-            <div className="mini-card">
-              <div className="section-kicker">KPI</div>
-              <div className="metric-value">{overview.dashboard.avgKpiScore}</div>
-              <div className="muted">Average KPI score</div>
-            </div>
-            <div className="mini-card">
-              <div className="section-kicker">OKR</div>
-              <div className="metric-value">{overview.dashboard.avgOkrProgress}</div>
-              <div className="muted">Average OKR progress</div>
-            </div>
-            <div className="mini-card">
-              <div className="section-kicker">Performance</div>
-              <div className="metric-value">{overview.dashboard.avgPerformanceScore}</div>
-              <div className="muted">Average review score</div>
-            </div>
+            <div className="mini-card"><div className="section-kicker">Tasks</div><div className="metric-value">{overview.dashboard.completedTasks}/{overview.dashboard.totalTasks}</div></div>
+            <div className="mini-card"><div className="section-kicker">KPI</div><div className="metric-value">{overview.dashboard.avgKpiScore}</div></div>
+            <div className="mini-card"><div className="section-kicker">OKR</div><div className="metric-value">{overview.dashboard.avgOkrProgress}</div></div>
+            <div className="mini-card"><div className="section-kicker">Performance</div><div className="metric-value">{overview.dashboard.avgPerformanceScore}</div></div>
           </div>
         </Card>
 
         <div className="split-grid">
           <Card>
-            <SectionTitle>Top project health</SectionTitle>
-            {overview.projectHealth.map((project) => (
-              <div key={project.projectId} className="task-card">
-                <div className="row">
-                  <strong>{project.name}</strong>
-                  <span className="tag">{project.health}</span>
-                </div>
-                <div style={{ marginTop: 12 }}>
-                  <ProgressBar value={project.progress} />
-                </div>
-              </div>
-            ))}
+            <SectionTitle>Task completion</SectionTitle>
+            <DonutChart data={taskBreakdown} height={180} innerRadius={55} />
           </Card>
 
           <Card>
-            <SectionTitle>Workload signal</SectionTitle>
-            {overview.workload.map((user) => (
-              <div key={user.userId} className="task-card">
-                <div className="row">
-                  <strong>{user.userName}</strong>
-                  <span className="tag">{user.openTasks} open</span>
-                </div>
-                <div className="task-meta">
-                  <span>Estimate {user.estimateHours}h</span>
-                  <span>Actual {user.actualHours}h</span>
-                </div>
-              </div>
-            ))}
+            <SectionTitle>Workload (top 8)</SectionTitle>
+            <BarChart data={workloadData} height={180} />
           </Card>
         </div>
+
+        <Card>
+          <SectionTitle>Project health</SectionTitle>
+          <div className="project-grid">
+            {overview.projectHealth.map((p) => (
+              <div key={p.projectId} className="task-card">
+                <div className="row"><strong>{p.name}</strong><span className="tag">{p.health}</span></div>
+                <ProgressBar value={p.progress} />
+              </div>
+            ))}
+          </div>
+        </Card>
+
+        <Card>
+          <SectionTitle>KPI report</SectionTitle>
+          {overview.kpiReport.map((item) => (
+            <div key={item.ownerName} className="task-card">
+              <div className="row"><strong>{item.ownerName}</strong><span className="tag">{item.assignmentCount} assignments</span></div>
+              <ProgressBar value={item.avgScore} />
+            </div>
+          ))}
+        </Card>
+
+        <Card>
+          <SectionTitle>Performance report</SectionTitle>
+          {overview.performanceReport.map((item) => (
+            <div key={`${item.revieweeName}-${item.cycleName}`} className="task-card">
+              <div className="row"><strong>{item.revieweeName}</strong><span className="tag">{item.cycleName}</span></div>
+              <div className="task-meta"><span>Score {item.performanceScore}</span><span>Bonus {item.bonusAmount}</span></div>
+            </div>
+          ))}
+        </Card>
       </div>
     </>
   );
 }
-
