@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from "next/server";
 import { getCurrentUserRecord } from "@/lib/auth";
 import { submitOkrCheckIn } from "@/lib/repository";
+import { emitTaskflowEvent } from "@/lib/event-bus";
 
 export async function POST(
   request: NextRequest,
@@ -29,6 +30,8 @@ export async function POST(
     note: body.note?.trim() ?? "",
     confidence: body.confidence
   });
+
+  emitTaskflowEvent("okr:checked_in", { keyResultId, value: body.value, confidence: body.confidence });
 
   return NextResponse.json({ ok: true });
 }

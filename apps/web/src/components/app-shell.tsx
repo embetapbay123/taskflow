@@ -5,6 +5,7 @@ import { usePathname } from "next/navigation";
 import { ReactNode, createContext, useContext, useMemo, useState } from "react";
 import { logoutAction } from "@/app/actions";
 import { dictionaries } from "@/lib/utils";
+import { CommandPalette } from "@/components/command-palette";
 import type { Locale, User } from "@/lib/types";
 
 const LocaleContext = createContext<{
@@ -51,6 +52,7 @@ export function AppShell({
 
   return (
     <LocaleContext.Provider value={value}>
+      <CommandPalette />
       <div className="app-shell" style={isLoginPage ? { gridTemplateColumns: "1fr" } : undefined}>
         {!isLoginPage && (
           <aside className="sidebar">

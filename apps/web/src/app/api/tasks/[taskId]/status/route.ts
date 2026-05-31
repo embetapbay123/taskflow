@@ -1,5 +1,6 @@
 import { NextRequest, NextResponse } from "next/server";
 import { updateTaskStatus } from "@/lib/repository";
+import { emitTaskflowEvent } from "@/lib/event-bus";
 
 export async function PATCH(
   request: NextRequest,
@@ -13,6 +14,7 @@ export async function PATCH(
   }
 
   await updateTaskStatus(taskId, body.statusId);
+  emitTaskflowEvent("task:status_changed", { taskId, newStatus: body.statusId });
   return NextResponse.json({ ok: true });
 }
 

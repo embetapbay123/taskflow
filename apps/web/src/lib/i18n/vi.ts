@@ -1,0 +1,58 @@
+export const vi = {
+  "nav.home": "Trang chủ",
+  "nav.my-tasks": "Công việc của tôi",
+  "nav.projects": "Dự án",
+  "nav.kpi": "KPI",
+  "nav.okr": "OKR",
+  "nav.reviews": "Đánh giá",
+  "nav.reports": "Báo cáo",
+  "nav.analytics": "Thống kê",
+  "nav.automations": "Tự động hóa",
+  "nav.notifications": "Thông báo",
+  "nav.organization": "Tổ chức",
+  "nav.settings": "Cài đặt",
+
+  "status.todo": "Chờ làm",
+  "status.in_progress": "Đang làm",
+  "status.in_review": "Đang xem xét",
+  "status.done": "Hoàn thành",
+  "status.blocked": "Bị chặn",
+
+  "priority.urgent": "Khẩn cấp",
+  "priority.high": "Cao",
+  "priority.normal": "Bình thường",
+  "priority.low": "Thấp",
+
+  "kpi.traffic.green": "Đạt mục tiêu",
+  "kpi.traffic.yellow": "Gần đạt",
+  "kpi.traffic.red": "Chưa đạt",
+  "kpi.status.pending": "Chờ duyệt",
+  "kpi.status.active": "Đang theo dõi",
+  "kpi.status.completed": "Đã hoàn thành",
+
+  "okr.confidence.on_track": "Đúng tiến độ",
+  "okr.confidence.at_risk": "Có rủi ro",
+  "okr.confidence.off_track": "Lệch tiến độ",
+
+  "review.type.self": "Tự đánh giá",
+  "review.type.manager": "Quản lý đánh giá",
+  "review.type.peer": "Đồng nghiệp đánh giá",
+
+  "common.save": "Lưu",
+  "common.cancel": "Hủy",
+  "common.delete": "Xóa",
+  "common.edit": "Sửa",
+  "common.create": "Tạo mới",
+  "common.loading": "Đang tải…",
+  "common.error": "Có lỗi xảy ra",
+  "common.empty": "Chưa có dữ liệu",
+  "common.search": "Tìm kiếm",
+  "common.filter": "Lọc",
+  "common.export": "Xuất file",
+  "common.approve": "Phê duyệt",
+  "common.reject": "Từ chối",
+  "common.submit": "Gửi",
+  "common.confirm": "Xác nhận",
+} as const;
+
+export type I18nKey = keyof typeof vi;

@@ -1,6 +1,9 @@
 import { format, parseISO } from "date-fns";
 import { currentUser, projects, tasks, users } from "@/lib/mock-data";
 import type { Locale, Priority, Project, Task, TaskStatus, User } from "@/lib/types";
+import { vi } from "@/lib/i18n/vi";
+import { en } from "@/lib/i18n/en";
+import type { I18nKey } from "@/lib/i18n/vi";
 
 export const dictionaries: Record<Locale, Record<string, string>> = {
   vi: {
@@ -55,8 +58,14 @@ export const dictionaries: Record<Locale, Record<string, string>> = {
   }
 };
 
+const i18nDict = { vi, en } as const;
+
 export function t(locale: Locale, key: string) {
   return dictionaries[locale][key] ?? key;
+}
+
+export function t2(key: I18nKey, locale: "vi" | "en" = "vi"): string {
+  return i18nDict[locale][key] ?? key;
 }
 
 export function formatDate(value: string) {

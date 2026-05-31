@@ -4,6 +4,7 @@ import { useMemo, useState } from "react";
 import { createKeyResultAction, createObjectiveAction } from "@/app/actions";
 import { Card, ProgressBar, SectionTitle } from "@/components/ui";
 import { LineChart, RadarChart } from "@/components/charts";
+import { OkrAlignmentTree } from "@/components/okr-alignment-tree";
 import type { User } from "@/lib/types";
 
 type OkrWorkspaceProps = {
@@ -43,6 +44,40 @@ export function OkrWorkspace(props: OkrWorkspaceProps) {
     if (!activeObjective) return [];
     return activeObjective.keyResults.map((kr) => ({ category: kr.title.slice(0, 20), score: kr.progress }));
   }, [activeObjective]);
+
+  const okrTreeNodes = useMemo(() => {
+    interface OkrNode {
+      id: string; title: string; level: "COMPANY" | "DEPARTMENT" | "TEAM" | "INDIVIDUAL";
+      status: string; progress: number; health: "RED" | "YELLOW" | "GREEN";
+      ownerName: string; departmentName: string; children: OkrNode[];
+    }
+
+    const nodeMap = new Map<string, OkrNode>();
+    const roots: OkrNode[] = [];
+
+    for (const obj of objectives) {
+      const level = obj.parentId
+        ? (objectives.find((p) => p.id === obj.parentId)?.parentId ? "INDIVIDUAL" as const : "DEPARTMENT" as const)
+        : "COMPANY" as const;
+      nodeMap.set(obj.id, {
+        id: obj.id, title: obj.title, level,
+        status: obj.status, progress: obj.progress, health: obj.health,
+        ownerName: obj.owner.name, departmentName: obj.departmentName,
+        children: []
+      });
+    }
+
+    for (const [, node] of nodeMap) {
+      const obj = objectives.find((o) => o.id === node.id)!;
+      if (obj.parentId && nodeMap.has(obj.parentId)) {
+        nodeMap.get(obj.parentId)!.children.push(node);
+      } else {
+        roots.push(node);
+      }
+    }
+
+    return roots;
+  }, [objectives]);
 
   const alignmentTree = useMemo(() => {
     const roots = objectives.filter((o) => !o.parentId);
@@ -93,20 +128,7 @@ export function OkrWorkspace(props: OkrWorkspaceProps) {
       {showAlignment && (
         <Card>
           <SectionTitle>Alignment map</SectionTitle>
-          {alignmentTree.map((root) => (
-            <div key={root.id} className="task-card" style={{ borderLeft: `4px solid ${tone[root.health]}` }}>
-              <div className="row"><strong>{root.title}</strong><span className="tag">{root.health}</span></div>
-              <ProgressBar value={root.progress} />
-              <div className="muted">Owner {root.owner.name} · {root.periodName}</div>
-              {root.children.map((child) => (
-                <div key={child.id} className="task-card" style={{ marginLeft: 24, marginTop: 8, borderLeft: `4px solid ${tone[child.health]}` }}>
-                  <div className="row"><strong>{child.title}</strong><span className="tag">{child.health}</span></div>
-                  <ProgressBar value={child.progress} />
-                  <div className="muted">Owner {child.owner.name} · {child.departmentName}</div>
-                </div>
-              ))}
-            </div>
-          ))}
+          <OkrAlignmentTree nodes={okrTreeNodes} />
         </Card>
       )}
 

@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from "next/server";
 import { getCurrentUserRecord } from "@/lib/auth";
 import { addTaskComment } from "@/lib/repository";
+import { emitTaskflowEvent } from "@/lib/event-bus";
 
 export async function POST(
   request: NextRequest,
@@ -23,6 +24,8 @@ export async function POST(
     content: body.content.trim(),
     authorId: user.id
   });
+
+  emitTaskflowEvent("task:commented", { taskId, authorId: user.id });
 
   return NextResponse.json({ ok: true });
 }
