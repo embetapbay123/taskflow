@@ -4,8 +4,10 @@
   "version": "0.1.0",
   "scripts": {
     "dev": "next dev",
+    "dev:host": "next dev --hostname 0.0.0.0 --port 3000",
     "build": "next build",
     "start": "next start",
+    "start:host": "next start --hostname 0.0.0.0 --port 3000",
     "lint": "eslint .",
     "typecheck": "tsc --noEmit -p tsconfig.typecheck.json",
     "db:generate": "prisma generate",

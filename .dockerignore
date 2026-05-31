@@ -1,0 +1,11 @@
+.git
+.github
+node_modules
+apps/web/node_modules
+apps/web/.next
+apps/web/prisma/dev.db
+.npm-cache
+coverage
+dist
+*.log
+*.tsbuildinfo
