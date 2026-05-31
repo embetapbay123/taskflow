@@ -26,6 +26,17 @@ export interface TimeLogEntry {
   loggedDate: string;
 }
 
+export interface TaskAttachment {
+  id: string;
+  name: string;
+  kind: "FILE" | "IMAGE" | "LINK";
+  url: string;
+  mimeType: string;
+  sizeBytes: number;
+  uploadedById: string;
+  createdAt: string;
+}
+
 export interface Activity {
   id: string;
   actorId: string;
@@ -54,8 +65,32 @@ export interface Task {
   checklistTotal: number;
   recurring: boolean;
   comments: Comment[];
+  attachments: TaskAttachment[];
   timeLogs: TimeLogEntry[];
   activities: Activity[];
+}
+
+export interface ProjectDocument {
+  id: string;
+  projectId: string;
+  linkedTaskId: string;
+  ownerId: string;
+  title: string;
+  summary: string;
+  content: string;
+  status: "DRAFT" | "PUBLISHED" | "ARCHIVED";
+  version: number;
+  createdAt: string;
+  updatedAt: string;
+  revisions: {
+    id: string;
+    version: number;
+    title: string;
+    summary: string;
+    content: string;
+    editedById: string;
+    createdAt: string;
+  }[];
 }
 
 export interface Project {

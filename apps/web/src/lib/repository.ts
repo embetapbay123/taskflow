@@ -1,4 +1,5 @@
 import {
+  AttachmentKind,
   AutomationActionType,
   AutomationExecutionStatus,
   AutomationTriggerType,
@@ -17,7 +18,7 @@ import {
 } from "@prisma/client";
 import { getCurrentUserRecord } from "@/lib/auth";
 import { prisma } from "@/lib/prisma";
-import type { Locale, Priority, Project, Task, TaskStatus, User } from "@/lib/types";
+import type { Locale, Priority, Project, ProjectDocument, Task, TaskStatus, User } from "@/lib/types";
 
 type DashboardData = {
   currentUser: User;
@@ -759,6 +760,43 @@ export async function getProjectById(projectId: string) {
   return projects.find((project) => project.id === projectId);
 }
 
+export async function getProjectDocuments(projectId: string) {
+  await ensureSeeded();
+
+  const documents = await prisma.projectDocument.findMany({
+    where: { projectId },
+    include: {
+      revisions: {
+        orderBy: { version: "desc" }
+      }
+    },
+    orderBy: { updatedAt: "desc" }
+  });
+
+  return documents.map((document) => ({
+    id: document.id,
+    projectId: document.projectId,
+    linkedTaskId: document.linkedTaskId ?? "",
+    ownerId: document.ownerId,
+    title: document.title,
+    summary: document.summary ?? "",
+    content: document.content,
+    status: document.status,
+    version: document.version,
+    createdAt: document.createdAt.toISOString(),
+    updatedAt: document.updatedAt.toISOString(),
+    revisions: document.revisions.map((revision) => ({
+      id: revision.id,
+      version: revision.version,
+      title: revision.title,
+      summary: revision.summary ?? "",
+      content: revision.content,
+      editedById: revision.editedById,
+      createdAt: revision.createdAt.toISOString()
+    }))
+  })) satisfies ProjectDocument[];
+}
+
 export async function getTasks(projectId?: string) {
   await ensureSeeded();
 
@@ -771,6 +809,9 @@ export async function getTasks(projectId?: string) {
       comments: {
         include: { user: { include: { department: true } } },
         orderBy: { createdAt: "asc" }
+      },
+      attachments: {
+        orderBy: { createdAt: "desc" }
       },
       outgoingDependencies: true,
       timeLogs: {
@@ -805,6 +846,16 @@ export async function getTasks(projectId?: string) {
       authorId: comment.userId,
       content: comment.content,
       createdAt: comment.createdAt.toISOString()
+    })),
+    attachments: task.attachments.map((attachment) => ({
+      id: attachment.id,
+      name: attachment.name,
+      kind: attachment.kind,
+      url: attachment.url,
+      mimeType: attachment.mimeType ?? "",
+      sizeBytes: attachment.sizeBytes ?? 0,
+      uploadedById: attachment.uploadedById,
+      createdAt: attachment.createdAt.toISOString()
     })),
     timeLogs: task.timeLogs.map((entry) => ({
       id: entry.id,
@@ -1218,6 +1269,45 @@ export async function addTaskComment(input: {
   });
 }
 
+export async function addTaskAttachment(input: {
+  taskId: string;
+  uploadedById: string;
+  name: string;
+  kind: "FILE" | "IMAGE" | "LINK";
+  url: string;
+  mimeType?: string;
+  sizeBytes?: number;
+}) {
+  await ensureSeeded();
+
+  const task = await prisma.task.findUniqueOrThrow({
+    where: { id: input.taskId }
+  });
+
+  await prisma.taskAttachment.create({
+    data: {
+      taskId: input.taskId,
+      uploadedById: input.uploadedById,
+      name: input.name,
+      kind: input.kind as AttachmentKind,
+      url: input.url,
+      mimeType: input.mimeType || null,
+      sizeBytes: input.sizeBytes || null
+    }
+  });
+
+  await createNotificationEvent({
+    orgId: task.orgId,
+    userId: task.reporterId,
+    type: NotificationType.AUTOMATION_RUN,
+    title: "Attachment moi vua duoc them",
+    message: `${input.name} vua duoc them vao task.`,
+    entityType: "task",
+    entityId: task.id,
+    actionUrl: `/projects/${task.projectId}`
+  });
+}
+
 export async function addTaskTimeLog(input: {
   taskId: string;
   userId: string;
@@ -1276,6 +1366,86 @@ export async function addTaskDependency(input: {
       taskId: input.taskId,
       dependsOnTaskId: input.dependsOnTaskId,
       type: TaskDependencyType.BLOCKED_BY
+    }
+  });
+}
+
+export async function createProjectDocument(input: {
+  projectId: string;
+  ownerId: string;
+  linkedTaskId?: string;
+  title: string;
+  summary: string;
+  content: string;
+  status: "DRAFT" | "PUBLISHED" | "ARCHIVED";
+}) {
+  await ensureSeeded();
+
+  const project = await prisma.project.findUniqueOrThrow({
+    where: { id: input.projectId }
+  });
+
+  const document = await prisma.projectDocument.create({
+    data: {
+      orgId: project.orgId,
+      projectId: input.projectId,
+      ownerId: input.ownerId,
+      linkedTaskId: input.linkedTaskId || null,
+      title: input.title,
+      summary: input.summary,
+      content: input.content,
+      status: input.status
+    }
+  });
+
+  await prisma.projectDocumentRevision.create({
+    data: {
+      documentId: document.id,
+      editedById: input.ownerId,
+      version: 1,
+      title: input.title,
+      summary: input.summary,
+      content: input.content
+    }
+  });
+}
+
+export async function updateProjectDocument(input: {
+  documentId: string;
+  editedById: string;
+  linkedTaskId?: string;
+  title: string;
+  summary: string;
+  content: string;
+  status: "DRAFT" | "PUBLISHED" | "ARCHIVED";
+}) {
+  await ensureSeeded();
+
+  const current = await prisma.projectDocument.findUniqueOrThrow({
+    where: { id: input.documentId }
+  });
+  const nextVersion = current.version + 1;
+
+  await prisma.projectDocument.update({
+    where: { id: input.documentId },
+    data: {
+      linkedTaskId: input.linkedTaskId || null,
+      title: input.title,
+      summary: input.summary,
+      content: input.content,
+      status: input.status,
+      version: nextVersion
+    }
+  });
+
+  await prisma.projectDocumentRevision.create({
+    data: {
+      documentId: input.documentId,
+      editedById: input.editedById,
+      version: nextVersion,
+      title: input.title,
+      summary: input.summary,
+      content: input.content
     }
   });
 }

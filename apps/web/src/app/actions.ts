@@ -9,12 +9,14 @@ import {
   createDepartment,
   createKpiAssignment,
   createKeyResult,
+  createProjectDocument,
   createObjective,
   createProject,
   createReviewCycle,
   createTask,
   runAutomationRuleManually,
   toggleAutomationRule,
+  updateProjectDocument,
   updateOrganizationSettings,
   updateNotificationPreference,
   updateUserProfile
@@ -86,6 +88,61 @@ export async function createTaskAction(formData: FormData) {
   revalidatePath("/projects");
   revalidatePath(`/projects/${projectId}`);
   revalidatePath("/my-tasks");
+}
+
+export async function createProjectDocumentAction(formData: FormData) {
+  const projectId = String(formData.get("projectId") ?? "").trim();
+  const ownerId = String(formData.get("ownerId") ?? "").trim();
+  const linkedTaskId = String(formData.get("linkedTaskId") ?? "").trim();
+  const title = String(formData.get("title") ?? "").trim();
+  const summary = String(formData.get("summary") ?? "").trim();
+  const content = String(formData.get("content") ?? "").trim();
+  const status = String(formData.get("status") ?? "DRAFT").trim() as "DRAFT" | "PUBLISHED" | "ARCHIVED";
+
+  if (!projectId || !ownerId || !title || !content) {
+    return;
+  }
+
+  await createProjectDocument({
+    projectId,
+    ownerId,
+    linkedTaskId,
+    title,
+    summary,
+    content,
+    status
+  });
+
+  revalidatePath(`/projects/${projectId}`);
+  revalidatePath("/projects");
+}
+
+export async function updateProjectDocumentAction(formData: FormData) {
+  const documentId = String(formData.get("documentId") ?? "").trim();
+  const projectId = String(formData.get("projectId") ?? "").trim();
+  const editedById = String(formData.get("editedById") ?? "").trim();
+  const linkedTaskId = String(formData.get("linkedTaskId") ?? "").trim();
+  const title = String(formData.get("title") ?? "").trim();
+  const summary = String(formData.get("summary") ?? "").trim();
+  const content = String(formData.get("content") ?? "").trim();
+  const status = String(formData.get("status") ?? "DRAFT").trim() as "DRAFT" | "PUBLISHED" | "ARCHIVED";
+
+  if (!documentId || !projectId || !editedById || !title || !content) {
+    return;
+  }
+
+  await updateProjectDocument({
+    documentId,
+    editedById,
+    linkedTaskId,
+    title,
+    summary,
+    content,
+    status
+  });
+
+  revalidatePath(`/projects/${projectId}`);
+  revalidatePath("/projects");
 }
 
 export async function createKpiAssignmentAction(formData: FormData) {

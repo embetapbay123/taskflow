@@ -3,7 +3,14 @@ import { notFound } from "next/navigation";
 import { ProjectWorkspace } from "@/components/project-workspace";
 import { Topbar } from "@/components/topbar";
 import { Card, ProgressBar } from "@/components/ui";
-import { getCurrentUser, getProjectById, getTaskStatusOptions, getTasks, getUsers } from "@/lib/repository";
+import {
+  getCurrentUser,
+  getProjectById,
+  getProjectDocuments,
+  getTaskStatusOptions,
+  getTasks,
+  getUsers
+} from "@/lib/repository";
 
 export default async function ProjectDetailPage({
   params
@@ -17,9 +24,10 @@ export default async function ProjectDetailPage({
     notFound();
   }
 
-  const [users, projectTasks, statusOptions, currentUser] = await Promise.all([
+  const [users, projectTasks, projectDocuments, statusOptions, currentUser] = await Promise.all([
     getUsers(),
     getTasks(project.id),
+    getProjectDocuments(project.id),
     getTaskStatusOptions(project.id),
     getCurrentUser()
   ]);
@@ -88,6 +96,7 @@ export default async function ProjectDetailPage({
         <ProjectWorkspace
           project={project}
           tasks={projectTasks}
+          documents={projectDocuments}
           users={users}
           statusOptions={statusOptions}
           currentUserId={currentUser.id}

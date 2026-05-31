@@ -40,6 +40,12 @@ async function main() {
   await prisma.automationRule.deleteMany();
   await prisma.notification.deleteMany();
   await prisma.userNotificationPreference.deleteMany();
+  if (prisma.projectDocumentRevision) {
+    await prisma.projectDocumentRevision.deleteMany();
+  }
+  if (prisma.projectDocument) {
+    await prisma.projectDocument.deleteMany();
+  }
   await prisma.keyResult.deleteMany();
   await prisma.objective.deleteMany();
   await prisma.okrPeriod.deleteMany();
@@ -51,6 +57,9 @@ async function main() {
   await prisma.kpiCategory.deleteMany();
   await prisma.timeLog.deleteMany();
   await prisma.taskComment.deleteMany();
+  if (prisma.taskAttachment) {
+    await prisma.taskAttachment.deleteMany();
+  }
   await prisma.taskDependency.deleteMany();
   await prisma.task.deleteMany();
   await prisma.taskStatus.deleteMany();
@@ -335,6 +344,37 @@ async function main() {
       { taskId: task2.id, userId: leQuan.id, hours: 4, loggedDate: new Date("2026-05-29") },
       { taskId: task2.id, userId: leQuan.id, hours: 3, loggedDate: new Date("2026-05-30") },
       { taskId: task3.id, userId: ngocHa.id, hours: 5, loggedDate: new Date("2026-05-30") }
+    ]
+  });
+
+  await prisma.taskAttachment.createMany({
+    data: [
+      {
+        taskId: task2.id,
+        uploadedById: leQuan.id,
+        kind: "FILE",
+        name: "task-filter-wireframe.pdf",
+        url: "https://files.taskflow.local/task-filter-wireframe.pdf",
+        mimeType: "application/pdf",
+        sizeBytes: 842000
+      },
+      {
+        taskId: task2.id,
+        uploadedById: ngocHa.id,
+        kind: "LINK",
+        name: "Reference backlog filter spec",
+        url: "https://docs.taskflow.local/specs/task-filtering",
+        mimeType: "text/uri-list"
+      },
+      {
+        taskId: task3.id,
+        uploadedById: thanhSon.id,
+        kind: "IMAGE",
+        name: "kanban-column-notes.png",
+        url: "https://files.taskflow.local/kanban-column-notes.png",
+        mimeType: "image/png",
+        sizeBytes: 245000
+      }
     ]
   });
 
@@ -629,6 +669,70 @@ async function main() {
         bonusMultiplier: 1.2,
         bonusAmount: 2160,
         submittedAt: new Date("2026-09-24")
+      }
+    ]
+  });
+
+  const rolloutDoc = await prisma.projectDocument.create({
+    data: {
+      orgId: organization.id,
+      projectId: mvpProject.id,
+      linkedTaskId: task4.id,
+      ownerId: thanhSon.id,
+      title: "MVP rollout note",
+      summary: "Tong hop release scope, checklist demo va canh bao rollout.",
+      content:
+        "## Scope\n- Dashboard\n- Projects\n- My Tasks\n- KPI/OKR/Reviews\n\n## Risks\n- Can bo sung attachments va docs collaboration.\n\n## Action items\n- Chot onboarding flow.",
+      status: "PUBLISHED",
+      version: 2
+    }
+  });
+
+  const doc2 = await prisma.projectDocument.create({
+    data: {
+      orgId: organization.id,
+      projectId: mvpProject.id,
+      ownerId: ngocHa.id,
+      title: "Engineering handoff",
+      summary: "Checklist ky thuat cho QA va pre-demo verification.",
+      content:
+        "## QA checklist\n- Test task status flow\n- Test KPI approval\n- Test notifications\n\n## Notes\n- Verify seed data before demo.",
+      status: "DRAFT",
+      version: 1
+    }
+  });
+
+  await prisma.projectDocumentRevision.createMany({
+    data: [
+      {
+        documentId: rolloutDoc.id,
+        editedById: thanhSon.id,
+        version: 1,
+        title: "MVP rollout note",
+        summary: "Ban dau cho rollout scope",
+        content:
+          "## Scope\n- Dashboard\n- Projects\n- My Tasks\n\n## Risks\n- KPI flow dang tiep tuc.",
+        createdAt: new Date("2026-05-28T06:00:00.000Z")
+      },
+      {
+        documentId: rolloutDoc.id,
+        editedById: minhAnh.id,
+        version: 2,
+        title: "MVP rollout note",
+        summary: "Tong hop release scope, checklist demo va canh bao rollout.",
+        content:
+          "## Scope\n- Dashboard\n- Projects\n- My Tasks\n- KPI/OKR/Reviews\n\n## Risks\n- Can bo sung attachments va docs collaboration.\n\n## Action items\n- Chot onboarding flow.",
+        createdAt: new Date("2026-05-30T09:30:00.000Z")
+      },
+      {
+        documentId: doc2.id,
+        editedById: ngocHa.id,
+        version: 1,
+        title: "Engineering handoff",
+        summary: "Checklist ky thuat cho QA va pre-demo verification.",
+        content:
+          "## QA checklist\n- Test task status flow\n- Test KPI approval\n- Test notifications\n\n## Notes\n- Verify seed data before demo.",
+        createdAt: new Date("2026-05-31T02:00:00.000Z")
       }
     ]
   });

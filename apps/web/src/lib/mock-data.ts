@@ -71,6 +71,7 @@ export const tasks: Task[] = [
     comments: [
       { id: "c1", authorId: "u2", content: "Giữ layout đủ mềm để thêm KPI module ở phase sau.", createdAt: formatISO(addDays(today, -11)) }
     ],
+    attachments: [],
     timeLogs: [],
     activities: [
       { id: "a1", actorId: "u3", content: "Đã merge layout shell vào branch feature.", createdAt: formatISO(addDays(today, -8)) }
@@ -100,6 +101,7 @@ export const tasks: Task[] = [
       { id: "c2", authorId: "u3", content: "@Lê Quân thêm quick filters cho overdue và blocked nhé.", createdAt: formatISO(addDays(today, -2)) },
       { id: "c3", authorId: "u4", content: "Đã có search theo title và task code, đang chỉnh responsive.", createdAt: formatISO(addDays(today, -1)) }
     ],
+    attachments: [],
     timeLogs: [],
     activities: [
       { id: "a2", actorId: "u4", content: "Cập nhật list row để hiển thị assignee, SLA và checklist.", createdAt: formatISO(addDays(today, -1)) }
@@ -128,6 +130,7 @@ export const tasks: Task[] = [
     comments: [
       { id: "c4", authorId: "u2", content: "Board column nên show WIP count để nhìn workload.", createdAt: formatISO(addDays(today, -3)) }
     ],
+    attachments: [],
     timeLogs: [],
     activities: [
       { id: "a3", actorId: "u3", content: "Đã bổ sung review column summary và done throughput.", createdAt: formatISO(addDays(today, -1)) }
@@ -154,6 +157,7 @@ export const tasks: Task[] = [
     checklistTotal: 5,
     recurring: false,
     comments: [],
+    attachments: [],
     timeLogs: [],
     activities: []
   },
@@ -180,6 +184,7 @@ export const tasks: Task[] = [
     comments: [
       { id: "c5", authorId: "u1", content: "Ưu tiên tiếng Việt trước, tiếng Anh bọc bằng dictionary sau.", createdAt: formatISO(addDays(today, -2)) }
     ],
+    attachments: [],
     timeLogs: [],
     activities: [
       { id: "a5", actorId: "u5", content: "Chốt cấu trúc form và approval states bản đầu.", createdAt: formatISO(addDays(today, -1)) }
@@ -206,6 +211,7 @@ export const tasks: Task[] = [
     checklistTotal: 4,
     recurring: true,
     comments: [],
+    attachments: [],
     timeLogs: [],
     activities: [
       { id: "a6", actorId: "u1", content: "Đã map rule sang in-app notification digest hàng ngày.", createdAt: formatISO(addDays(today, -2)) }

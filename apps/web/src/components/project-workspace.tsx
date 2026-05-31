@@ -1,10 +1,11 @@
 "use client";
 
 import { useMemo, useState } from "react";
+import { createProjectDocumentAction, updateProjectDocumentAction } from "@/app/actions";
 import { formatDate, t } from "@/lib/utils";
 import { useLocale } from "@/components/app-shell";
 import { Card, PriorityBadge, ProgressBar, SectionTitle, StatusBadge } from "@/components/ui";
-import type { Project, Task, TaskStatus, User } from "@/lib/types";
+import type { Project, ProjectDocument, Task, TaskStatus, User } from "@/lib/types";
 
 type ViewMode = "list" | "board" | "timeline";
 
@@ -17,12 +18,14 @@ type StatusOption = {
 export function ProjectWorkspace({
   project,
   tasks,
+  documents,
   users,
   statusOptions,
   currentUserId
 }: {
   project: Project;
   tasks: Task[];
+  documents: ProjectDocument[];
   users: User[];
   statusOptions: StatusOption[];
   currentUserId: string;
@@ -32,6 +35,7 @@ export function ProjectWorkspace({
   const [status, setStatus] = useState<"All" | TaskStatus>("All");
   const [localTasks, setLocalTasks] = useState(tasks);
   const [selectedTaskId, setSelectedTaskId] = useState(tasks[0]?.id ?? "");
+  const [selectedDocumentId, setSelectedDocumentId] = useState(documents[0]?.id ?? "");
   const { locale } = useLocale();
 
   const filtered = useMemo(() => {
@@ -44,6 +48,7 @@ export function ProjectWorkspace({
   }, [localTasks, search, status, users]);
 
   const selectedTask = localTasks.find((task) => task.id === selectedTaskId) ?? filtered[0] ?? localTasks[0];
+  const selectedDocument = documents.find((document) => document.id === selectedDocumentId) ?? documents[0];
 
   async function handleStatusChange(taskId: string, nextStatusId: string) {
     await fetch(`/api/tasks/${taskId}/status`, {
@@ -165,8 +170,181 @@ export function ProjectWorkspace({
     );
   }
 
+  async function handleAddAttachment(
+    taskId: string,
+    payload: {
+      name: string;
+      kind: "FILE" | "IMAGE" | "LINK";
+      url: string;
+      mimeType: string;
+      sizeBytes: number;
+    }
+  ) {
+    if (!payload.name.trim() || !payload.url.trim()) {
+      return;
+    }
+
+    await fetch(`/api/tasks/${taskId}/attachments`, {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json"
+      },
+      body: JSON.stringify(payload)
+    });
+
+    setLocalTasks((current) =>
+      current.map((task) =>
+        task.id === taskId
+          ? {
+              ...task,
+              attachments: [
+                {
+                  id: `attachment-${Date.now()}`,
+                  name: payload.name,
+                  kind: payload.kind,
+                  url: payload.url,
+                  mimeType: payload.mimeType,
+                  sizeBytes: payload.sizeBytes,
+                  uploadedById: currentUserId,
+                  createdAt: new Date().toISOString()
+                },
+                ...task.attachments
+              ]
+            }
+          : task
+      )
+    );
+  }
+
   return (
     <div className="page-grid">
+      <Card>
+        <div className="toolbar">
+          <div>
+            <SectionTitle>Project documents</SectionTitle>
+            <p className="muted" style={{ margin: "8px 0 0" }}>
+              Foundation cho wiki/workdoc trong project, co linked task va revision history de tiep tuc mo rong collaboration.
+            </p>
+          </div>
+        </div>
+
+        <div className="split-grid">
+          <div className="stack-sm">
+            <form action={createProjectDocumentAction} className="stack-sm">
+              <input type="hidden" name="projectId" value={project.id} />
+              <input type="hidden" name="ownerId" value={currentUserId} />
+              <input className="input" name="title" placeholder="Tên document" />
+              <input className="input" name="summary" placeholder="Tóm tắt ngắn" />
+              <select className="select" name="linkedTaskId" defaultValue="">
+                <option value="">Không link task</option>
+                {localTasks.map((task) => (
+                  <option key={task.id} value={task.id}>
+                    {task.code} · {task.title}
+                  </option>
+                ))}
+              </select>
+              <select className="select" name="status" defaultValue="DRAFT">
+                <option value="DRAFT">DRAFT</option>
+                <option value="PUBLISHED">PUBLISHED</option>
+                <option value="ARCHIVED">ARCHIVED</option>
+              </select>
+              <textarea
+                className="input"
+                name="content"
+                placeholder="Ghi release notes, wiki, handoff hoặc workdoc ở đây"
+                style={{ minHeight: 132, paddingTop: 12 }}
+              />
+              <button className="button" type="submit">
+                Tạo document
+              </button>
+            </form>
+
+            <div className="divider" />
+
+            {documents.length === 0 ? <p className="muted">Chưa có document nào trong project.</p> : null}
+            {documents.map((document) => (
+              <button
+                key={document.id}
+                type="button"
+                className="task-card"
+                onClick={() => setSelectedDocumentId(document.id)}
+                style={{
+                  textAlign: "left",
+                  outline: selectedDocument?.id === document.id ? "2px solid rgba(13,107,99,0.25)" : undefined
+                }}
+              >
+                <div className="row">
+                  <strong>{document.title}</strong>
+                  <span className="tag">{document.status}</span>
+                </div>
+                <div className="muted" style={{ marginTop: 6 }}>{document.summary || "No summary"}</div>
+                <div className="task-meta" style={{ marginTop: 10 }}>
+                  <span>v{document.version}</span>
+                  <span>{document.linkedTaskId ? "Linked task" : "Project scope"}</span>
+                  <span>{new Date(document.updatedAt).toLocaleDateString("vi-VN")}</span>
+                </div>
+              </button>
+            ))}
+          </div>
+
+          <div className="stack-sm">
+            {selectedDocument ? (
+              <>
+                <form action={updateProjectDocumentAction} className="stack-sm" key={selectedDocument.id}>
+                  <input type="hidden" name="documentId" value={selectedDocument.id} />
+                  <input type="hidden" name="projectId" value={project.id} />
+                  <input type="hidden" name="editedById" value={currentUserId} />
+                  <input className="input" name="title" defaultValue={selectedDocument.title} />
+                  <input className="input" name="summary" defaultValue={selectedDocument.summary} />
+                  <select className="select" name="linkedTaskId" defaultValue={selectedDocument.linkedTaskId}>
+                    <option value="">Không link task</option>
+                    {localTasks.map((task) => (
+                      <option key={task.id} value={task.id}>
+                        {task.code} · {task.title}
+                      </option>
+                    ))}
+                  </select>
+                  <select className="select" name="status" defaultValue={selectedDocument.status}>
+                    <option value="DRAFT">DRAFT</option>
+                    <option value="PUBLISHED">PUBLISHED</option>
+                    <option value="ARCHIVED">ARCHIVED</option>
+                  </select>
+                  <textarea
+                    className="input"
+                    name="content"
+                    defaultValue={selectedDocument.content}
+                    style={{ minHeight: 180, paddingTop: 12 }}
+                  />
+                  <button className="button" type="submit">
+                    Cập nhật document
+                  </button>
+                </form>
+
+                <Card>
+                  <SectionTitle>Revision history</SectionTitle>
+                  {selectedDocument.revisions.map((revision) => (
+                    <div key={revision.id} className="task-card">
+                      <div className="row">
+                        <strong>Version {revision.version}</strong>
+                        <span className="tag">{users.find((user) => user.id === revision.editedById)?.name ?? "Unknown"}</span>
+                      </div>
+                      <div className="muted" style={{ marginTop: 6 }}>{revision.summary || revision.title}</div>
+                      <div className="task-meta" style={{ marginTop: 10 }}>
+                        <span>{new Date(revision.createdAt).toLocaleString("vi-VN")}</span>
+                      </div>
+                    </div>
+                  ))}
+                </Card>
+              </>
+            ) : (
+              <div className="mini-card">
+                <p className="muted" style={{ margin: 0 }}>Chọn một document để xem và cập nhật nội dung.</p>
+              </div>
+            )}
+          </div>
+        </div>
+      </Card>
+
       <Card>
         <div className="toolbar">
           <div className="row">
@@ -225,6 +403,7 @@ export function ProjectWorkspace({
               users={users}
               currentUserId={currentUserId}
               onAddComment={handleAddComment}
+              onAddAttachment={handleAddAttachment}
               onAddTimeLog={handleAddTimeLog}
               onAddDependency={handleAddDependency}
             />
@@ -356,6 +535,7 @@ function TaskDetail({
   users,
   currentUserId,
   onAddComment,
+  onAddAttachment,
   onAddTimeLog,
   onAddDependency
 }: {
@@ -364,10 +544,25 @@ function TaskDetail({
   users: User[];
   currentUserId: string;
   onAddComment: (taskId: string, content: string) => Promise<void>;
+  onAddAttachment: (
+    taskId: string,
+    payload: {
+      name: string;
+      kind: "FILE" | "IMAGE" | "LINK";
+      url: string;
+      mimeType: string;
+      sizeBytes: number;
+    }
+  ) => Promise<void>;
   onAddTimeLog: (taskId: string, hours: number, description: string, loggedDate: string) => Promise<void>;
   onAddDependency: (taskId: string, dependsOnTaskId: string) => Promise<void>;
 }) {
   const [commentDraft, setCommentDraft] = useState("");
+  const [attachmentNameDraft, setAttachmentNameDraft] = useState("");
+  const [attachmentKindDraft, setAttachmentKindDraft] = useState<"FILE" | "IMAGE" | "LINK">("LINK");
+  const [attachmentUrlDraft, setAttachmentUrlDraft] = useState("");
+  const [attachmentMimeDraft, setAttachmentMimeDraft] = useState("");
+  const [attachmentSizeDraft, setAttachmentSizeDraft] = useState("0");
   const [hoursDraft, setHoursDraft] = useState("1");
   const [timeLogDraft, setTimeLogDraft] = useState("");
   const [logDateDraft, setLogDateDraft] = useState("2026-05-31");
@@ -455,6 +650,84 @@ function TaskDetail({
               </strong>
               <div className="muted">{comment.content}</div>
             </div>
+          </div>
+        ))}
+      </Card>
+
+      <Card>
+        <SectionTitle>Attachments</SectionTitle>
+        <div className="project-grid">
+          <input
+            className="input"
+            value={attachmentNameDraft}
+            onChange={(event) => setAttachmentNameDraft(event.target.value)}
+            placeholder="Tên file/link"
+          />
+          <select
+            className="select"
+            value={attachmentKindDraft}
+            onChange={(event) => setAttachmentKindDraft(event.target.value as "FILE" | "IMAGE" | "LINK")}
+          >
+            <option value="LINK">LINK</option>
+            <option value="FILE">FILE</option>
+            <option value="IMAGE">IMAGE</option>
+          </select>
+          <input
+            className="input"
+            value={attachmentUrlDraft}
+            onChange={(event) => setAttachmentUrlDraft(event.target.value)}
+            placeholder="URL hoặc file reference"
+          />
+          <input
+            className="input"
+            value={attachmentMimeDraft}
+            onChange={(event) => setAttachmentMimeDraft(event.target.value)}
+            placeholder="MIME type (optional)"
+          />
+          <input
+            className="input"
+            type="number"
+            min="0"
+            value={attachmentSizeDraft}
+            onChange={(event) => setAttachmentSizeDraft(event.target.value)}
+            placeholder="Size bytes"
+          />
+          <button
+            type="button"
+            className="button"
+            onClick={async () => {
+              await onAddAttachment(task.id, {
+                name: attachmentNameDraft,
+                kind: attachmentKindDraft,
+                url: attachmentUrlDraft,
+                mimeType: attachmentMimeDraft,
+                sizeBytes: Number(attachmentSizeDraft) || 0
+              });
+              setAttachmentNameDraft("");
+              setAttachmentUrlDraft("");
+              setAttachmentMimeDraft("");
+              setAttachmentSizeDraft("0");
+            }}
+          >
+            Add attachment
+          </button>
+        </div>
+        <div className="divider" />
+        {task.attachments.length === 0 && <p className="muted">Chưa có attachment.</p>}
+        {task.attachments.map((attachment) => (
+          <div key={attachment.id} className="task-card">
+            <div className="row">
+              <strong>{attachment.name}</strong>
+              <span className="tag">{attachment.kind}</span>
+            </div>
+            <div className="task-meta" style={{ marginTop: 10 }}>
+              <span>{attachment.mimeType || "N/A"}</span>
+              <span>{attachment.sizeBytes > 0 ? `${attachment.sizeBytes} bytes` : "No size"}</span>
+              <span>{users.find((user) => user.id === attachment.uploadedById)?.name ?? "Unknown"}</span>
+            </div>
+            <a href={attachment.url} target="_blank" rel="noreferrer" className="nav-link" style={{ display: "inline-flex", marginTop: 10 }}>
+              Mở attachment
+            </a>
           </div>
         ))}
       </Card>
