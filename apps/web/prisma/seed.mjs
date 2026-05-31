@@ -1,9 +1,12 @@
 import "dotenv/config";
+import bcrypt from "bcryptjs";
 import { PrismaClient, ProjectHealth, ProjectMemberRole, ProjectStatus, TaskPriority, TaskStatusCategory, UserRoleType, WorkflowMode, KpiDirection, KpiCalculationType, KpiFrequency, KpiAssignmentStatus } from "@prisma/client";
 
 const prisma = new PrismaClient();
 
 async function main() {
+  const defaultPassword = await bcrypt.hash("Taskflow123!", 10);
+
   await prisma.kpiAssignment.deleteMany();
   await prisma.kpi.deleteMany();
   await prisma.kpiCategory.deleteMany();
@@ -52,6 +55,7 @@ async function main() {
         orgId: organization.id,
         departmentId: byCode.OPS.id,
         email: "minh.anh@taskflow.local",
+        passwordHash: defaultPassword,
         fullName: "Minh Anh",
         displayName: "Minh Anh",
         position: "Org Admin",
@@ -63,6 +67,7 @@ async function main() {
         orgId: organization.id,
         departmentId: byCode.PROD.id,
         email: "thanh.son@taskflow.local",
+        passwordHash: defaultPassword,
         fullName: "Thanh Son",
         displayName: "Thanh Son",
         position: "Product Manager",
@@ -74,6 +79,7 @@ async function main() {
         orgId: organization.id,
         departmentId: byCode.ENG.id,
         email: "ngoc.ha@taskflow.local",
+        passwordHash: defaultPassword,
         fullName: "Ngoc Ha",
         displayName: "Ngoc Ha",
         position: "Team Leader",
@@ -85,6 +91,7 @@ async function main() {
         orgId: organization.id,
         departmentId: byCode.ENG.id,
         email: "le.quan@taskflow.local",
+        passwordHash: defaultPassword,
         fullName: "Le Quan",
         displayName: "Le Quan",
         position: "Frontend Engineer",
@@ -96,6 +103,7 @@ async function main() {
         orgId: organization.id,
         departmentId: byCode.HR.id,
         email: "yen.nhi@taskflow.local",
+        passwordHash: defaultPassword,
         fullName: "Yen Nhi",
         displayName: "Yen Nhi",
         position: "HR Manager",

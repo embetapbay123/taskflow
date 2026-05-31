@@ -1,4 +1,5 @@
-import { ProjectHealth, TaskPriority, TaskStatusCategory } from "@prisma/client";
+import { ProjectHealth, TaskDependencyType, TaskPriority, TaskStatusCategory } from "@prisma/client";
+import { getCurrentUserRecord } from "@/lib/auth";
 import { prisma } from "@/lib/prisma";
 import type { Locale, Priority, Project, Task, TaskStatus, User } from "@/lib/types";
 
@@ -85,16 +86,36 @@ export async function ensureSeeded() {
 export async function getCurrentUser() {
   await ensureSeeded();
 
-  const user = await prisma.user.findFirst({
-    where: { email: "le.quan@taskflow.local" },
-    include: { department: true }
-  });
+  const user = await getCurrentUserRecord();
 
   if (!user) {
-    throw new Error("Current user seed not found.");
+    throw new Error("No active session. Please log in.");
   }
 
   return mapUser(user);
+}
+
+export async function getCurrentUserSafe() {
+  await ensureSeeded();
+  const user = await getCurrentUserRecord();
+  return user ? mapUser(user) : null;
+}
+
+export async function getLoginUsers() {
+  await ensureSeeded();
+
+  const users = await prisma.user.findMany({
+    include: { department: true },
+    orderBy: { fullName: "asc" }
+  });
+
+  return users.map((user) => ({
+    id: user.id,
+    email: user.email,
+    name: user.fullName,
+    department: user.department?.name ?? "General",
+    role: mapRole(user.position, user.level)
+  }));
 }
 
 export async function getUsers() {
@@ -151,7 +172,10 @@ export async function getTasks(projectId?: string) {
         include: { user: { include: { department: true } } },
         orderBy: { createdAt: "asc" }
       },
-      outgoingDependencies: true
+      outgoingDependencies: true,
+      timeLogs: {
+        orderBy: { loggedDate: "desc" }
+      }
     },
     orderBy: { createdAt: "asc" }
   });
@@ -181,6 +205,13 @@ export async function getTasks(projectId?: string) {
       authorId: comment.userId,
       content: comment.content,
       createdAt: comment.createdAt.toISOString()
+    })),
+    timeLogs: task.timeLogs.map((entry) => ({
+      id: entry.id,
+      userId: entry.userId,
+      hours: entry.hours,
+      description: entry.description ?? "",
+      loggedDate: entry.loggedDate.toISOString()
     })),
     activities: [
       {
@@ -387,7 +418,84 @@ export async function updateTaskStatus(taskId: string, statusId: string) {
   });
 }
 
+export async function addTaskComment(input: {
+  taskId: string;
+  content: string;
+  authorId: string;
+}) {
+  await ensureSeeded();
+
+  await prisma.taskComment.create({
+    data: {
+      taskId: input.taskId,
+      userId: input.authorId,
+      content: input.content
+    }
+  });
+}
+
+export async function addTaskTimeLog(input: {
+  taskId: string;
+  userId: string;
+  hours: number;
+  description: string;
+  loggedDate: string;
+}) {
+  await ensureSeeded();
+
+  await prisma.timeLog.create({
+    data: {
+      taskId: input.taskId,
+      userId: input.userId,
+      hours: input.hours,
+      description: input.description,
+      loggedDate: new Date(input.loggedDate)
+    }
+  });
+
+  const aggregate = await prisma.timeLog.aggregate({
+    where: { taskId: input.taskId },
+    _sum: { hours: true }
+  });
+
+  await prisma.task.update({
+    where: { id: input.taskId },
+    data: {
+      actualHours: aggregate._sum.hours ?? 0
+    }
+  });
+}
+
+export async function addTaskDependency(input: {
+  taskId: string;
+  dependsOnTaskId: string;
+}) {
+  await ensureSeeded();
+
+  if (input.taskId === input.dependsOnTaskId) {
+    return;
+  }
+
+  const existing = await prisma.taskDependency.findFirst({
+    where: {
+      taskId: input.taskId,
+      dependsOnTaskId: input.dependsOnTaskId
+    }
+  });
+
+  if (existing) {
+    return;
+  }
+
+  await prisma.taskDependency.create({
+    data: {
+      taskId: input.taskId,
+      dependsOnTaskId: input.dependsOnTaskId,
+      type: TaskDependencyType.BLOCKED_BY
+    }
+  });
+}
+
 export async function getDictionary(locale: Locale = "vi") {
   return locale;
 }
-

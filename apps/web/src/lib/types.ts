@@ -17,6 +17,14 @@ export interface Comment {
   createdAt: string;
 }
 
+export interface TimeLogEntry {
+  id: string;
+  userId: string;
+  hours: number;
+  description: string;
+  loggedDate: string;
+}
+
 export interface Activity {
   id: string;
   actorId: string;
@@ -45,6 +53,7 @@ export interface Task {
   checklistTotal: number;
   recurring: boolean;
   comments: Comment[];
+  timeLogs: TimeLogEntry[];
   activities: Activity[];
 }
 
@@ -59,4 +68,3 @@ export interface Project {
   dueDate: string;
   statuses: TaskStatus[];
 }
-

@@ -2,8 +2,33 @@
 
 import { revalidatePath } from "next/cache";
 import { redirect } from "next/navigation";
+import { signInWithPassword, signOutSession } from "@/lib/auth";
 import { createProject, createTask } from "@/lib/repository";
 import type { Priority } from "@/lib/types";
+
+export async function loginAction(formData: FormData) {
+  const email = String(formData.get("email") ?? "").trim();
+  const password = String(formData.get("password") ?? "").trim();
+
+  if (!email || !password) {
+    redirect("/login?error=missing");
+  }
+
+  const user = await signInWithPassword(email, password);
+
+  if (!user) {
+    redirect("/login?error=invalid");
+  }
+
+  revalidatePath("/", "layout");
+  redirect("/");
+}
+
+export async function logoutAction() {
+  await signOutSession();
+  revalidatePath("/", "layout");
+  redirect("/login");
+}
 
 export async function createProjectAction(formData: FormData) {
   const name = String(formData.get("name") ?? "").trim();
@@ -47,4 +72,3 @@ export async function createTaskAction(formData: FormData) {
   revalidatePath(`/projects/${projectId}`);
   revalidatePath("/my-tasks");
 }
-
