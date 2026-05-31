@@ -5,12 +5,15 @@ import { redirect } from "next/navigation";
 import { signInWithPassword, signOutSession } from "@/lib/auth";
 import {
   acknowledgeReviewEntry,
+  createDepartment,
   createKpiAssignment,
   createKeyResult,
   createObjective,
   createProject,
   createReviewCycle,
-  createTask
+  createTask,
+  updateOrganizationSettings,
+  updateUserProfile
 } from "@/lib/repository";
 import type { Priority } from "@/lib/types";
 
@@ -185,4 +188,59 @@ export async function acknowledgeReviewAction(formData: FormData) {
 
   await acknowledgeReviewEntry(entryId);
   revalidatePath("/reviews");
+}
+
+export async function updateOrganizationSettingsAction(formData: FormData) {
+  const name = String(formData.get("name") ?? "").trim();
+  const timezone = String(formData.get("timezone") ?? "").trim();
+  const locale = String(formData.get("locale") ?? "").trim();
+
+  if (!name || !timezone || !locale) {
+    return;
+  }
+
+  await updateOrganizationSettings({ name, timezone, locale });
+  revalidatePath("/organization");
+}
+
+export async function createDepartmentAction(formData: FormData) {
+  const name = String(formData.get("name") ?? "").trim();
+  const code = String(formData.get("code") ?? "").trim();
+  const description = String(formData.get("description") ?? "").trim();
+  const headUserId = String(formData.get("headUserId") ?? "").trim();
+
+  if (!name) {
+    return;
+  }
+
+  await createDepartment({
+    name,
+    code,
+    description,
+    headUserId
+  });
+  revalidatePath("/organization");
+}
+
+export async function updateUserProfileAction(formData: FormData) {
+  const userId = String(formData.get("userId") ?? "").trim();
+  const fullName = String(formData.get("fullName") ?? "").trim();
+  const position = String(formData.get("position") ?? "").trim();
+  const level = String(formData.get("level") ?? "").trim();
+  const departmentId = String(formData.get("departmentId") ?? "").trim();
+  const managerId = String(formData.get("managerId") ?? "").trim();
+
+  if (!userId || !fullName) {
+    return;
+  }
+
+  await updateUserProfile({
+    userId,
+    fullName,
+    position,
+    level,
+    departmentId,
+    managerId
+  });
+  revalidatePath("/organization");
 }

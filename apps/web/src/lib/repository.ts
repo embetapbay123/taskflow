@@ -4,6 +4,7 @@ import {
   KpiDirection,
   KpiTrafficLight,
   ProjectHealth,
+  UserRoleType,
   TaskDependencyType,
   TaskPriority,
   TaskStatusCategory
@@ -164,13 +165,39 @@ function mapUser(user: {
   position: string | null;
   level: string | null;
   department?: { name: string } | null;
+  roles?: { role: UserRoleType }[];
 }) {
+  const permissions = derivePermissions(user.roles?.map((item) => item.role) ?? []);
   return {
     id: user.id,
     name: user.fullName,
     role: mapRole(user.position, user.level),
-    department: user.department?.name ?? "General"
+    department: user.department?.name ?? "General",
+    permissions
   } satisfies User;
+}
+
+function derivePermissions(roles: UserRoleType[]) {
+  const set = new Set<string>();
+  for (const role of roles) {
+    if (role === "SUPER_ADMIN" || role === "ORG_ADMIN") {
+      set.add("org.manage");
+      set.add("department.manage");
+      set.add("user.manage");
+      set.add("review.manage");
+      set.add("salary.view");
+    }
+    if (role === "HR_MANAGER") {
+      set.add("user.manage");
+      set.add("review.manage");
+      set.add("salary.view");
+    }
+    if (role === "MANAGER" || role === "LEADER" || role === "DIRECTOR") {
+      set.add("team.manage");
+      set.add("review.approve");
+    }
+  }
+  return [...set];
 }
 
 function mapPriority(priority: TaskPriority): Priority {
@@ -281,7 +308,7 @@ export async function getLoginUsers() {
   await ensureSeeded();
 
   const users = await prisma.user.findMany({
-    include: { department: true },
+    include: { department: true, roles: true },
     orderBy: { fullName: "asc" }
   });
 
@@ -298,7 +325,7 @@ export async function getUsers() {
   await ensureSeeded();
 
   const users = await prisma.user.findMany({
-    include: { department: true },
+    include: { department: true, roles: true },
     orderBy: { fullName: "asc" }
   });
 
@@ -448,21 +475,89 @@ export async function getTaskStatusOptions(projectId: string) {
 export async function getOrganizationOverview() {
   await ensureSeeded();
 
-  const [organization, departments, users, projectCount, taskCount] = await Promise.all([
+  const [currentUser, organization, departments, users, projectCount, taskCount] = await Promise.all([
+    getCurrentUser(),
     prisma.organization.findFirst(),
     prisma.department.findMany({ orderBy: { name: "asc" } }),
-    prisma.user.findMany({ include: { department: true }, orderBy: { fullName: "asc" } }),
+    prisma.user.findMany({ include: { department: true, roles: true }, orderBy: { fullName: "asc" } }),
     prisma.project.count(),
     prisma.task.count()
   ]);
 
   return {
+    currentUser,
     organization,
     departments,
     users: users.map(mapUser),
     projectCount,
     taskCount
   };
+}
+
+export async function assertPermission(permission: string) {
+  const currentUser = await getCurrentUser();
+  if (!currentUser.permissions?.includes(permission)) {
+    throw new Error(`Missing permission: ${permission}`);
+  }
+  return currentUser;
+}
+
+export async function updateOrganizationSettings(input: {
+  name: string;
+  timezone: string;
+  locale: string;
+}) {
+  await assertPermission("org.manage");
+  const organization = await prisma.organization.findFirstOrThrow();
+  await prisma.organization.update({
+    where: { id: organization.id },
+    data: {
+      name: input.name,
+      timezone: input.timezone,
+      locale: input.locale
+    }
+  });
+}
+
+export async function createDepartment(input: {
+  name: string;
+  code: string;
+  description: string;
+  headUserId?: string;
+}) {
+  const currentUser = await assertPermission("department.manage");
+  const rawUser = await prisma.user.findUniqueOrThrow({ where: { id: currentUser.id } });
+
+  await prisma.department.create({
+    data: {
+      orgId: rawUser.orgId,
+      name: input.name,
+      code: input.code,
+      description: input.description,
+      headUserId: input.headUserId || null
+    }
+  });
+}
+
+export async function updateUserProfile(input: {
+  userId: string;
+  fullName: string;
+  position: string;
+  level: string;
+  departmentId?: string;
+  managerId?: string;
+}) {
+  await assertPermission("user.manage");
+  await prisma.user.update({
+    where: { id: input.userId },
+    data: {
+      fullName: input.fullName,
+      position: input.position,
+      level: input.level,
+      departmentId: input.departmentId || null,
+      managerId: input.managerId || null
+    }
+  });
 }
 
 export async function getKpiOverview() {

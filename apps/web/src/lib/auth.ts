@@ -17,14 +17,14 @@ export async function getCurrentUserRecord() {
 
   return prisma.user.findUnique({
     where: { id: userId },
-    include: { department: true }
+    include: { department: true, roles: true }
   });
 }
 
 export async function signInWithPassword(email: string, password: string) {
   const user = await prisma.user.findUnique({
     where: { email },
-    include: { department: true }
+    include: { department: true, roles: true }
   });
 
   if (!user || !user.passwordHash) {
@@ -51,4 +51,3 @@ export async function signOutSession() {
   const store = await cookies();
   store.delete(SESSION_COOKIE);
 }
-

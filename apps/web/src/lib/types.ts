@@ -8,6 +8,7 @@ export interface User {
   name: string;
   role: string;
   department: string;
+  permissions?: string[];
 }
 
 export interface Comment {
