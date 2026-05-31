@@ -1,0 +1,10 @@
+node_modules
+.next
+dist
+coverage
+.turbo
+.npm-cache
+*.log
+.DS_Store
+Thumbs.db
+

@@ -1,0 +1,97 @@
+"use client";
+
+import Link from "next/link";
+import { usePathname } from "next/navigation";
+import { ReactNode, createContext, useContext, useMemo, useState } from "react";
+import { currentUser } from "@/lib/mock-data";
+import { dictionaries } from "@/lib/utils";
+import type { Locale } from "@/lib/types";
+
+const LocaleContext = createContext<{
+  locale: Locale;
+  setLocale: (locale: Locale) => void;
+}>({
+  locale: "vi",
+  setLocale: () => undefined
+});
+
+export function useLocale() {
+  return useContext(LocaleContext);
+}
+
+const nav = [
+  { href: "/", key: "dashboard" },
+  { href: "/projects", key: "projects" },
+  { href: "/my-tasks", key: "myTasks" },
+  { href: "/calendar", key: "calendar" },
+  { href: "/analytics", key: "analytics" }
+];
+
+export function AppShell({ children }: { children: ReactNode }) {
+  const [locale, setLocale] = useState<Locale>("vi");
+  const pathname = usePathname();
+  const value = useMemo(() => ({ locale, setLocale }), [locale]);
+  const labels = dictionaries[locale];
+
+  return (
+    <LocaleContext.Provider value={value}>
+      <div className="app-shell">
+        <aside className="sidebar">
+          <div className="sidebar-panel">
+            <div className="brand-lockup">
+              <div className="section-kicker">TaskFlow KPI</div>
+              <h1>Work execution with KPI alignment</h1>
+              <p>Build thực dụng theo Phase 0 + Phase 1 MVP, sẵn đường để nối sang KPI và OKR.</p>
+            </div>
+
+            <nav className="nav-list">
+              {nav.map((item) => (
+                <Link
+                  key={item.href}
+                  href={item.href}
+                  className={`nav-link ${pathname === item.href ? "active" : ""}`}
+                >
+                  {labels[item.key]}
+                </Link>
+              ))}
+            </nav>
+
+            <div className="stack">
+              <div className="sidebar-foot">
+                <div className="section-kicker">Current owner</div>
+                <h3 style={{ marginBottom: 6 }}>{currentUser.name}</h3>
+                <p className="muted" style={{ margin: 0 }}>
+                  {currentUser.role} · {currentUser.department}
+                </p>
+              </div>
+              <div className="sidebar-foot">
+                <div className="row">
+                  <strong>Locale</strong>
+                  <div className="row">
+                    <button
+                      type="button"
+                      className={`ghost-button ${locale === "vi" ? "active" : ""}`}
+                      onClick={() => setLocale("vi")}
+                    >
+                      VI
+                    </button>
+                    <button
+                      type="button"
+                      className={`ghost-button ${locale === "en" ? "active" : ""}`}
+                      onClick={() => setLocale("en")}
+                    >
+                      EN
+                    </button>
+                  </div>
+                </div>
+              </div>
+            </div>
+          </div>
+        </aside>
+
+        <main className="content-shell">{children}</main>
+      </div>
+    </LocaleContext.Provider>
+  );
+}
+
