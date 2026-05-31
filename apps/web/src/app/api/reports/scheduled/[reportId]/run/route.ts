@@ -6,6 +6,6 @@ export async function POST(
   context: { params: Promise<{ reportId: string }> }
 ) {
   const { reportId } = await context.params;
-  const exportId = await runScheduledReportNow(reportId);
-  return NextResponse.json({ ok: true, exportId });
+  const result = await runScheduledReportNow(reportId);
+  return NextResponse.json({ ok: true, ...result });
 }

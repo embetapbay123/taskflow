@@ -11,10 +11,10 @@ export async function POST(request: NextRequest) {
     return NextResponse.json({ error: "type and format are required" }, { status: 400 });
   }
 
-  const exportId = await createReportExport({
+  const result = await createReportExport({
     type: body.type,
     format: body.format
   });
 
-  return NextResponse.json({ exportId, status: "COMPLETED" });
+  return NextResponse.json(result);
 }

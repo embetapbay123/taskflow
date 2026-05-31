@@ -128,7 +128,11 @@ export function ReportsWorkspace(props: ReportsWorkspaceProps) {
     }
 
     const data = (await response.json()) as { exportId: string; status: string };
-    setExportFeedback(`Đã tạo export ${data.exportId.slice(0, 8)} với trạng thái ${data.status}. Tải lại trang để thấy file mới nhất.`);
+    setExportFeedback(
+      data.status === "PENDING"
+        ? `Export ${data.exportId.slice(0, 8)} da vao queue va se duoc worker xu ly.`
+        : `Đã tạo export ${data.exportId.slice(0, 8)} với trạng thái ${data.status}. Tải lại trang để thấy file mới nhất.`
+    );
   }
 
   async function createScheduledReport() {
@@ -167,7 +171,12 @@ export function ReportsWorkspace(props: ReportsWorkspaceProps) {
       setScheduleFeedback("Chạy lịch báo cáo thất bại.");
       return;
     }
-    setScheduleFeedback("Đã chạy lịch báo cáo. Tải lại trang để thấy export và notification mới.");
+    const data = (await response.json()) as { status: string };
+    setScheduleFeedback(
+      data.status === "QUEUED"
+        ? "Lịch báo cáo đã được đưa vào background queue."
+        : "Đã chạy lịch báo cáo. Tải lại trang để thấy export và notification mới."
+    );
   }
 
   async function toggleScheduledReport(reportId: string) {

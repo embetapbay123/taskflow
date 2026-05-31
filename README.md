@@ -51,8 +51,9 @@ Useful enterprise commands:
 - `npm run db:push:pg`
 - `npm run db:seed:pg`
 - `npm run docker:enterprise`
+- `npm run worker`
 
-The health endpoint now reports Redis configuration and connectivity status in addition to the core application check.
+The enterprise overlay now includes a dedicated background worker for queued automations, report exports, scheduled reports, and digest jobs. The health endpoint reports Redis and queue status in addition to the core application check.
 
 ## CI
 

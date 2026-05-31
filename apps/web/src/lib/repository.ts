@@ -22,6 +22,7 @@ import {
 } from "@prisma/client";
 import { getCurrentUserRecord } from "@/lib/auth";
 import { prisma } from "@/lib/prisma";
+import { enqueueBackgroundJob, isQueueConfigured } from "@/lib/queue";
 import type {
   CustomFieldValue,
   Locale,
@@ -751,15 +752,15 @@ async function executeAutomationRule(
   return "No operation executed.";
 }
 
-async function runAutomationTrigger(input: {
+export async function processAutomationTrigger(input: {
   orgId: string;
-  triggerType: AutomationTriggerType;
+  triggerType: AutomationTriggerType | string;
   payload: Record<string, unknown>;
 }) {
   const rules = await prisma.automationRule.findMany({
     where: {
       orgId: input.orgId,
-      triggerType: input.triggerType,
+      triggerType: input.triggerType as AutomationTriggerType,
       isActive: true
     }
   });
@@ -806,6 +807,23 @@ async function runAutomationTrigger(input: {
       });
     }
   }
+}
+
+async function dispatchAutomationTrigger(input: {
+  orgId: string;
+  triggerType: AutomationTriggerType;
+  payload: Record<string, unknown>;
+}) {
+  if (isQueueConfigured()) {
+    await enqueueBackgroundJob("automation-trigger", {
+      orgId: input.orgId,
+      triggerType: input.triggerType,
+      payload: input.payload
+    });
+    return;
+  }
+
+  await processAutomationTrigger(input);
 }
 
 function computeScore(
@@ -1431,7 +1449,7 @@ export async function createTask(input: {
     }
   });
 
-  await runAutomationTrigger({
+  await dispatchAutomationTrigger({
     orgId: project.orgId,
     triggerType: AutomationTriggerType.TASK_CREATED,
     payload: {
@@ -1511,7 +1529,7 @@ export async function updateTaskStatus(taskId: string, statusId: string) {
     }
   });
 
-  await runAutomationTrigger({
+  await dispatchAutomationTrigger({
     orgId: task.orgId,
     triggerType: AutomationTriggerType.TASK_STATUS_CHANGED,
     payload: {
@@ -1530,7 +1548,7 @@ export async function updateTaskStatus(taskId: string, statusId: string) {
   });
 
   if (status.category === TaskStatusCategory.DONE) {
-    await runAutomationTrigger({
+    await dispatchAutomationTrigger({
       orgId: task.orgId,
       triggerType: AutomationTriggerType.TASK_COMPLETED,
       payload: {
@@ -2197,7 +2215,7 @@ export async function createReviewCycle(input: {
     }
   }
 
-  await runAutomationTrigger({
+  await dispatchAutomationTrigger({
     orgId: currentUser.orgId,
     triggerType: AutomationTriggerType.REVIEW_CYCLE_STARTED,
     payload: {
@@ -2860,87 +2878,187 @@ export async function getReportsOverview() {
   } satisfies ReportsOverview;
 }
 
-export async function createReportExport(input: {
-  type: keyof typeof ReportExportType;
-  format: keyof typeof ReportExportFormat;
-}) {
-  await ensureSeeded();
-  const rawCurrentUser = await getCurrentUserRecord();
-  if (!rawCurrentUser) {
-    throw new Error("No active session.");
+async function getReportSnapshot() {
+  const [tasks, projects, kpiAssignments, objectives, reviewEntries, users] = await Promise.all([
+    prisma.task.findMany({
+      include: {
+        assignee: true
+      }
+    }),
+    prisma.project.findMany(),
+    prisma.kpiAssignment.findMany({
+      include: {
+        owner: true
+      }
+    }),
+    prisma.objective.findMany({
+      include: {
+        owner: true
+      }
+    }),
+    prisma.reviewEntry.findMany({
+      include: {
+        reviewee: true,
+        cycle: true
+      }
+    }),
+    prisma.user.findMany()
+  ]);
+
+  const totalTasks = tasks.length;
+  const completedTasks = tasks.filter((task) => task.progress >= 100).length;
+  const activeProjects = projects.filter((project) => project.status === "ACTIVE").length;
+  const avgKpiScore =
+    kpiAssignments.length === 0
+      ? 0
+      : Math.round(kpiAssignments.reduce((sum, item) => sum + item.score, 0) / kpiAssignments.length);
+  const avgOkrProgress =
+    objectives.length === 0
+      ? 0
+      : Math.round(objectives.reduce((sum, item) => sum + item.progress, 0) / objectives.length);
+  const avgPerformanceScore =
+    reviewEntries.filter((entry) => entry.performanceScore > 0).length === 0
+      ? 0
+      : Math.round(
+          reviewEntries
+            .filter((entry) => entry.performanceScore > 0)
+            .reduce((sum, item) => sum + item.performanceScore, 0) /
+            reviewEntries.filter((entry) => entry.performanceScore > 0).length
+        );
+
+  const workload = users.map((user) => {
+    const userTasks = tasks.filter((task) => task.assigneeId === user.id);
+    return {
+      userName: user.fullName,
+      openTasks: userTasks.filter((task) => task.progress < 100).length,
+      estimateHours: userTasks.reduce((sum, task) => sum + (task.estimateHours ?? 0), 0),
+      actualHours: userTasks.reduce((sum, task) => sum + (task.actualHours ?? 0), 0)
+    };
+  });
+
+  const projectHealth = projects.map((project) => ({
+    projectName: project.name,
+    progress: project.progress,
+    health: project.health
+  }));
+
+  const kpiOwnerMap = new Map<string, { ownerName: string; assignmentCount: number; totalScore: number }>();
+  for (const assignment of kpiAssignments) {
+    const key = assignment.ownerId;
+    const current = kpiOwnerMap.get(key) ?? {
+      ownerName: assignment.owner.fullName,
+      assignmentCount: 0,
+      totalScore: 0
+    };
+    current.assignmentCount += 1;
+    current.totalScore += assignment.score;
+    kpiOwnerMap.set(key, current);
   }
 
-  const exportJob = await prisma.reportExport.create({
+  const okrOwnerMap = new Map<string, { ownerName: string; objectiveCount: number; totalProgress: number }>();
+  for (const objective of objectives) {
+    const key = objective.ownerId;
+    const current = okrOwnerMap.get(key) ?? {
+      ownerName: objective.owner.fullName,
+      objectiveCount: 0,
+      totalProgress: 0
+    };
+    current.objectiveCount += 1;
+    current.totalProgress += objective.progress;
+    okrOwnerMap.set(key, current);
+  }
+
+  return {
+    dashboard: {
+      totalTasks,
+      completedTasks,
+      activeProjects,
+      avgKpiScore,
+      avgOkrProgress,
+      avgPerformanceScore
+    },
+    workload,
+    projectHealth,
+    kpiReport: [...kpiOwnerMap.values()].map((item) => ({
+      ownerName: item.ownerName,
+      assignmentCount: item.assignmentCount,
+      avgScore: Math.round(item.totalScore / Math.max(item.assignmentCount, 1))
+    })),
+    okrReport: [...okrOwnerMap.values()].map((item) => ({
+      ownerName: item.ownerName,
+      objectiveCount: item.objectiveCount,
+      avgProgress: Math.round(item.totalProgress / Math.max(item.objectiveCount, 1))
+    })),
+    performanceReport: reviewEntries
+      .filter((entry) => entry.performanceScore > 0)
+      .map((entry) => ({
+        revieweeName: entry.reviewee.fullName,
+        performanceScore: entry.performanceScore,
+        bonusAmount: entry.bonusAmount,
+        cycleName: entry.cycle.name
+      }))
+  };
+}
+
+async function buildReportExportContent(type: keyof typeof ReportExportType, format: keyof typeof ReportExportFormat) {
+  const snapshot = await getReportSnapshot();
+  let payload: Record<string, string | number>[] | Record<string, unknown>;
+
+  switch (type) {
+    case "TASKS":
+      payload = snapshot.projectHealth;
+      break;
+    case "KPI":
+      payload = snapshot.kpiReport;
+      break;
+    case "OKR":
+      payload = snapshot.okrReport;
+      break;
+    case "WORKLOAD":
+      payload = snapshot.workload;
+      break;
+    case "PERFORMANCE":
+      payload = snapshot.performanceReport;
+      break;
+    default:
+      payload = {
+        dashboard: snapshot.dashboard,
+        generatedAt: new Date().toISOString()
+      };
+  }
+
+  return format === "JSON"
+    ? JSON.stringify(payload, null, 2)
+    : Array.isArray(payload)
+      ? toCsv(payload)
+      : toCsv(
+          Object.entries(payload).map(([metric, value]) => ({
+            metric,
+            value: typeof value === "object" ? JSON.stringify(value) : String(value)
+          }))
+        );
+}
+
+export async function processReportExportJob(exportId: string) {
+  await ensureSeeded();
+
+  const exportJob = await prisma.reportExport.findUniqueOrThrow({
+    where: { id: exportId }
+  });
+
+  await prisma.reportExport.update({
+    where: { id: exportId },
     data: {
-      orgId: rawCurrentUser.orgId,
-      requestedById: rawCurrentUser.id,
-      type: input.type,
-      format: input.format,
       status: ReportExportStatus.PROCESSING,
-      fileName: `${input.type.toLowerCase()}-${new Date().toISOString().slice(0, 10)}.${input.format.toLowerCase()}`
+      errorMessage: null
     }
   });
 
   try {
-    const overview = await getReportsOverview();
-    let payload: Record<string, string | number>[] | Record<string, unknown>;
-
-    switch (input.type) {
-      case "TASKS":
-        payload = overview.projectHealth.map((item) => ({
-          projectName: item.name,
-          progress: item.progress,
-          health: item.health
-        }));
-        break;
-      case "KPI":
-        payload = overview.kpiReport.map((item) => ({
-          ownerName: item.ownerName,
-          assignmentCount: item.assignmentCount,
-          avgScore: item.avgScore
-        }));
-        break;
-      case "OKR":
-        payload = overview.okrReport.map((item) => ({
-          ownerName: item.ownerName,
-          objectiveCount: item.objectiveCount,
-          avgProgress: item.avgProgress
-        }));
-        break;
-      case "WORKLOAD":
-        payload = overview.workload.map((item) => ({
-          userName: item.userName,
-          openTasks: item.openTasks,
-          estimateHours: item.estimateHours,
-          actualHours: item.actualHours
-        }));
-        break;
-      case "PERFORMANCE":
-        payload = overview.performanceReport.map((item) => ({
-          revieweeName: item.revieweeName,
-          performanceScore: item.performanceScore,
-          bonusAmount: item.bonusAmount,
-          cycleName: item.cycleName
-        }));
-        break;
-      default:
-        payload = {
-          dashboard: overview.dashboard,
-          generatedAt: new Date().toISOString()
-        };
-    }
-
-    const content =
-      input.format === "JSON"
-        ? JSON.stringify(payload, null, 2)
-        : Array.isArray(payload)
-          ? toCsv(payload)
-          : toCsv(
-              Object.entries(payload).map(([metric, value]) => ({
-                metric,
-                value: typeof value === "object" ? JSON.stringify(value) : String(value)
-              }))
-            );
+    const content = await buildReportExportContent(
+      exportJob.type as keyof typeof ReportExportType,
+      exportJob.format as keyof typeof ReportExportFormat
+    );
 
     await prisma.reportExport.update({
       where: { id: exportJob.id },
@@ -2961,8 +3079,53 @@ export async function createReportExport(input: {
     });
     throw error;
   }
+}
 
-  return exportJob.id;
+export async function createReportExport(input: {
+  type: keyof typeof ReportExportType;
+  format: keyof typeof ReportExportFormat;
+  requestedById?: string;
+  orgId?: string;
+  processInline?: boolean;
+}) {
+  await ensureSeeded();
+  const rawCurrentUser = input.requestedById && input.orgId
+    ? {
+        id: input.requestedById,
+        orgId: input.orgId
+      }
+    : await getCurrentUserRecord();
+  if (!rawCurrentUser) {
+    throw new Error("No active session.");
+  }
+
+  const exportJob = await prisma.reportExport.create({
+    data: {
+      orgId: rawCurrentUser.orgId,
+      requestedById: rawCurrentUser.id,
+      type: input.type,
+      format: input.format,
+      status: input.processInline || !isQueueConfigured() ? ReportExportStatus.PROCESSING : ReportExportStatus.PENDING,
+      fileName: `${input.type.toLowerCase()}-${new Date().toISOString().slice(0, 10)}.${input.format.toLowerCase()}`
+    }
+  });
+
+  if (input.processInline || !isQueueConfigured()) {
+    await processReportExportJob(exportJob.id);
+  } else {
+    await enqueueBackgroundJob("report-export", {
+      exportId: exportJob.id
+    });
+  }
+
+  const updatedJob = await prisma.reportExport.findUniqueOrThrow({
+    where: { id: exportJob.id }
+  });
+
+  return {
+    exportId: exportJob.id,
+    status: updatedJob.status
+  };
 }
 
 export async function getReportExport(exportId: string) {
@@ -3039,15 +3202,18 @@ export async function toggleScheduledReport(reportId: string) {
   });
 }
 
-export async function runScheduledReportNow(reportId: string) {
+export async function processScheduledReportRun(reportId: string) {
   await ensureSeeded();
   const report = await prisma.scheduledReport.findUniqueOrThrow({
     where: { id: reportId }
   });
 
-  const exportId = await createReportExport({
+  const { exportId } = await createReportExport({
     type: report.type,
-    format: report.format
+    format: report.format,
+    requestedById: report.requestedById,
+    orgId: report.orgId,
+    processInline: true
   });
 
   const completedExport = await prisma.reportExport.findUniqueOrThrow({
@@ -3077,23 +3243,43 @@ export async function runScheduledReportNow(reportId: string) {
   return exportId;
 }
 
-export async function sendDigestPreview() {
+export async function runScheduledReportNow(reportId: string) {
   await ensureSeeded();
-  const rawCurrentUser = await getCurrentUserRecord();
-  if (!rawCurrentUser) {
-    throw new Error("No active session.");
+
+  if (isQueueConfigured()) {
+    await enqueueBackgroundJob("scheduled-report-run", {
+      reportId
+    });
+
+    return {
+      status: "QUEUED" as const,
+      exportId: null
+    };
   }
 
+  const exportId = await processScheduledReportRun(reportId);
+  return {
+    status: "COMPLETED" as const,
+    exportId
+  };
+}
+
+export async function processDigestPreview(userId: string) {
+  await ensureSeeded();
+
+  const user = await prisma.user.findUniqueOrThrow({
+    where: { id: userId }
+  });
   const [userTasks, assignments, objectives] = await Promise.all([
     prisma.task.findMany({
-      where: { assigneeId: rawCurrentUser.id },
+      where: { assigneeId: userId },
       include: { project: true, status: true }
     }),
     prisma.kpiAssignment.findMany({
-      where: { ownerId: rawCurrentUser.id }
+      where: { ownerId: userId }
     }),
     prisma.objective.findMany({
-      where: { ownerId: rawCurrentUser.id }
+      where: { ownerId: userId }
     })
   ]);
 
@@ -3107,13 +3293,13 @@ export async function sendDigestPreview() {
   const message = `Ban co ${openTasks} task dang mo, ${overdueTasks} task qua han, KPI trung binh ${avgKpi}, OKR trung binh ${avgOkr}.`;
 
   await createNotificationEvent({
-    orgId: rawCurrentUser.orgId,
-    userId: rawCurrentUser.id,
+    orgId: user.orgId,
+    userId,
     type: NotificationType.SYSTEM_DIGEST,
     title: "Digest preview",
     message,
     entityType: "digest",
-    entityId: rawCurrentUser.id,
+    entityId: userId,
     actionUrl: "/notifications"
   });
 
@@ -3124,6 +3310,29 @@ export async function sendDigestPreview() {
     avgOkr,
     message
   };
+}
+
+export async function sendDigestPreview() {
+  await ensureSeeded();
+  const rawCurrentUser = await getCurrentUserRecord();
+  if (!rawCurrentUser) {
+    throw new Error("No active session.");
+  }
+
+  if (isQueueConfigured()) {
+    await enqueueBackgroundJob("digest-preview", {
+      userId: rawCurrentUser.id
+    });
+    return {
+      openTasks: 0,
+      overdueTasks: 0,
+      avgKpi: 0,
+      avgOkr: 0,
+      message: "Digest preview da duoc dua vao background queue."
+    };
+  }
+
+  return processDigestPreview(rawCurrentUser.id);
 }
 
 export async function simulateBonusPool(input: {
@@ -3229,7 +3438,7 @@ export async function submitKpiCheckIn(input: {
   });
 
   if (trafficLight === "RED") {
-    await runAutomationTrigger({
+    await dispatchAutomationTrigger({
       orgId: assignment.kpi.orgId,
       triggerType: AutomationTriggerType.KPI_BELOW_THRESHOLD,
       payload: {

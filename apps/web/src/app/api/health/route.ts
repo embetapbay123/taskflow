@@ -1,11 +1,13 @@
 import { NextResponse } from "next/server";
 import { prisma } from "@/lib/prisma";
+import { getQueueHealth } from "@/lib/queue";
 import { getRedisHealth } from "@/lib/redis";
 
 export async function GET() {
-  const [organizationCount, redis] = await Promise.all([
+  const [organizationCount, redis, queue] = await Promise.all([
     prisma.organization.count(),
-    getRedisHealth()
+    getRedisHealth(),
+    getQueueHealth()
   ]);
 
   return NextResponse.json({
@@ -13,6 +15,7 @@ export async function GET() {
     service: "taskflow-kpi-web",
     organizationCount,
     redis,
+    queue,
     checkedAt: new Date().toISOString()
   });
 }
