@@ -155,6 +155,47 @@ type ReviewOverview = {
   users: User[];
 };
 
+type ReportsOverview = {
+  currentUser: User;
+  dashboard: {
+    totalTasks: number;
+    completedTasks: number;
+    activeProjects: number;
+    avgKpiScore: number;
+    avgOkrProgress: number;
+    avgPerformanceScore: number;
+  };
+  workload: {
+    userId: string;
+    userName: string;
+    openTasks: number;
+    estimateHours: number;
+    actualHours: number;
+  }[];
+  projectHealth: {
+    projectId: string;
+    name: string;
+    progress: number;
+    health: string;
+  }[];
+  kpiReport: {
+    ownerName: string;
+    assignmentCount: number;
+    avgScore: number;
+  }[];
+  okrReport: {
+    ownerName: string;
+    objectiveCount: number;
+    avgProgress: number;
+  }[];
+  performanceReport: {
+    revieweeName: string;
+    performanceScore: number;
+    bonusAmount: number;
+    cycleName: string;
+  }[];
+};
+
 function mapRole(position?: string | null, level?: string | null) {
   return [position, level].filter(Boolean).join(" · ") || "Employee";
 }
@@ -1209,6 +1250,171 @@ export async function acknowledgeReviewEntry(entryId: string) {
       acknowledgedAt: new Date()
     }
   });
+}
+
+export async function getReportsOverview() {
+  await ensureSeeded();
+
+  const [currentUser, tasks, projects, kpiAssignments, objectives, reviewEntries, users] = await Promise.all([
+    getCurrentUser(),
+    prisma.task.findMany({
+      include: {
+        assignee: true
+      }
+    }),
+    prisma.project.findMany(),
+    prisma.kpiAssignment.findMany({
+      include: {
+        owner: true
+      }
+    }),
+    prisma.objective.findMany({
+      include: {
+        owner: true
+      }
+    }),
+    prisma.reviewEntry.findMany({
+      include: {
+        reviewee: true,
+        cycle: true
+      }
+    }),
+    prisma.user.findMany()
+  ]);
+
+  const totalTasks = tasks.length;
+  const completedTasks = tasks.filter((task) => task.progress >= 100).length;
+  const activeProjects = projects.filter((project) => project.status === "ACTIVE").length;
+  const avgKpiScore =
+    kpiAssignments.length === 0
+      ? 0
+      : Math.round(kpiAssignments.reduce((sum, item) => sum + item.score, 0) / kpiAssignments.length);
+  const avgOkrProgress =
+    objectives.length === 0
+      ? 0
+      : Math.round(objectives.reduce((sum, item) => sum + item.progress, 0) / objectives.length);
+  const avgPerformanceScore =
+    reviewEntries.filter((entry) => entry.performanceScore > 0).length === 0
+      ? 0
+      : Math.round(
+          reviewEntries
+            .filter((entry) => entry.performanceScore > 0)
+            .reduce((sum, item) => sum + item.performanceScore, 0) /
+            reviewEntries.filter((entry) => entry.performanceScore > 0).length
+        );
+
+  const workload = users.map((user) => {
+    const userTasks = tasks.filter((task) => task.assigneeId === user.id);
+    return {
+      userId: user.id,
+      userName: user.fullName,
+      openTasks: userTasks.filter((task) => task.progress < 100).length,
+      estimateHours: userTasks.reduce((sum, task) => sum + (task.estimateHours ?? 0), 0),
+      actualHours: userTasks.reduce((sum, task) => sum + (task.actualHours ?? 0), 0)
+    };
+  });
+
+  const projectHealth = projects.map((project) => ({
+    projectId: project.id,
+    name: project.name,
+    progress: project.progress,
+    health: project.health
+  }));
+
+  const kpiOwnerMap = new Map<string, { ownerName: string; assignmentCount: number; totalScore: number }>();
+  for (const assignment of kpiAssignments) {
+    const key = assignment.ownerId;
+    const current = kpiOwnerMap.get(key) ?? {
+      ownerName: assignment.owner.fullName,
+      assignmentCount: 0,
+      totalScore: 0
+    };
+    current.assignmentCount += 1;
+    current.totalScore += assignment.score;
+    kpiOwnerMap.set(key, current);
+  }
+
+  const okrOwnerMap = new Map<string, { ownerName: string; objectiveCount: number; totalProgress: number }>();
+  for (const objective of objectives) {
+    const key = objective.ownerId;
+    const current = okrOwnerMap.get(key) ?? {
+      ownerName: objective.owner.fullName,
+      objectiveCount: 0,
+      totalProgress: 0
+    };
+    current.objectiveCount += 1;
+    current.totalProgress += objective.progress;
+    okrOwnerMap.set(key, current);
+  }
+
+  return {
+    currentUser,
+    dashboard: {
+      totalTasks,
+      completedTasks,
+      activeProjects,
+      avgKpiScore,
+      avgOkrProgress,
+      avgPerformanceScore
+    },
+    workload,
+    projectHealth,
+    kpiReport: [...kpiOwnerMap.values()].map((item) => ({
+      ownerName: item.ownerName,
+      assignmentCount: item.assignmentCount,
+      avgScore: Math.round(item.totalScore / Math.max(item.assignmentCount, 1))
+    })),
+    okrReport: [...okrOwnerMap.values()].map((item) => ({
+      ownerName: item.ownerName,
+      objectiveCount: item.objectiveCount,
+      avgProgress: Math.round(item.totalProgress / Math.max(item.objectiveCount, 1))
+    })),
+    performanceReport: reviewEntries
+      .filter((entry) => entry.performanceScore > 0)
+      .map((entry) => ({
+        revieweeName: entry.reviewee.fullName,
+        performanceScore: entry.performanceScore,
+        bonusAmount: entry.bonusAmount,
+        cycleName: entry.cycle.name
+      }))
+  } satisfies ReportsOverview;
+}
+
+export async function simulateBonusPool(input: {
+  multiplier: number;
+}) {
+  await assertPermission("salary.view");
+
+  const entries = await prisma.reviewEntry.findMany({
+    where: {
+      performanceScore: {
+        gt: 0
+      }
+    },
+    include: {
+      reviewee: true,
+      cycle: true
+    }
+  });
+
+  const preview = entries.map((entry) => ({
+    revieweeName: entry.reviewee.fullName,
+    cycleName: entry.cycle.name,
+    baseSalary: entry.reviewee.baseSalary ?? 0,
+    currentBonus: entry.bonusAmount,
+    simulatedBonus: Math.round((entry.reviewee.baseSalary ?? 0) * entry.bonusMultiplier * input.multiplier * 0.1),
+    performanceScore: entry.performanceScore
+  }));
+
+  const totalCurrent = preview.reduce((sum, item) => sum + item.currentBonus, 0);
+  const totalSimulated = preview.reduce((sum, item) => sum + item.simulatedBonus, 0);
+
+  return {
+    multiplier: input.multiplier,
+    totalCurrent,
+    totalSimulated,
+    rows: preview
+  };
 }
 
 export async function createKpiAssignment(input: {
