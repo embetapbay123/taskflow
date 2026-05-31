@@ -68,6 +68,9 @@ async function main() {
   }
   await prisma.taskDependency.deleteMany();
   await prisma.task.deleteMany();
+  if (prisma.taskTemplate) {
+    await prisma.taskTemplate.deleteMany();
+  }
   await prisma.taskStatus.deleteMany();
   await prisma.projectMember.deleteMany();
   await prisma.project.deleteMany();
@@ -252,6 +255,48 @@ async function main() {
   });
   const statusByName = Object.fromEntries(statuses.map((item) => [item.name, item]));
 
+  const templates = await Promise.all([
+    prisma.taskTemplate.create({
+      data: {
+        orgId: organization.id,
+        projectId: mvpProject.id,
+        createdById: thanhSon.id,
+        defaultAssigneeId: leQuan.id,
+        title: "Feature delivery template",
+        description: "Template cho feature task co analysis, implementation va QA checklist.",
+        priority: TaskPriority.HIGH,
+        estimateHours: 12,
+        tags: JSON.stringify(["Feature", "Delivery"]),
+        customFieldTemplate: JSON.stringify([
+          { key: "SLA", value: "48h" },
+          { key: "Channel", value: "Web" }
+        ]),
+        checklistTemplate: JSON.stringify(["Scope clear", "Implement", "QA pass"]),
+        recurringPattern: null
+      }
+    }),
+    prisma.taskTemplate.create({
+      data: {
+        orgId: organization.id,
+        projectId: mvpProject.id,
+        createdById: minhAnh.id,
+        defaultAssigneeId: ngocHa.id,
+        title: "Weekly ops review",
+        description: "Template recurring cho review workload va overdue risks.",
+        priority: TaskPriority.NORMAL,
+        estimateHours: 3,
+        tags: JSON.stringify(["Ops", "Recurring"]),
+        customFieldTemplate: JSON.stringify([
+          { key: "Cadence", value: "Weekly" }
+        ]),
+        checklistTemplate: JSON.stringify(["Collect backlog", "Review blockers", "Send digest"]),
+        recurringPattern: "WEEKLY:MON"
+      }
+    })
+  ]);
+
+  const [featureTemplate, opsTemplate] = templates;
+
   const task1 = await prisma.task.create({
     data: {
       orgId: organization.id,
@@ -267,7 +312,8 @@ async function main() {
       progress: 100,
       checklistDone: 6,
       checklistTotal: 6,
-      tags: JSON.stringify(["Foundation", "UI"])
+      tags: JSON.stringify(["Foundation", "UI"]),
+      customFields: JSON.stringify([{ key: "Module", value: "Shell" }])
     }
   });
 
@@ -281,12 +327,17 @@ async function main() {
       priority: TaskPriority.URGENT,
       assigneeId: leQuan.id,
       reporterId: thanhSon.id,
+      sourceTemplateId: featureTemplate.id,
       estimateHours: 16,
       actualHours: 11,
       progress: 68,
       checklistDone: 4,
       checklistTotal: 6,
-      tags: JSON.stringify(["MVP", "List View"])
+      tags: JSON.stringify(["MVP", "List View"]),
+      customFields: JSON.stringify([
+        { key: "SLA", value: "24h" },
+        { key: "Surface", value: "List View" }
+      ])
     }
   });
 
@@ -305,7 +356,8 @@ async function main() {
       progress: 84,
       checklistDone: 5,
       checklistTotal: 6,
-      tags: JSON.stringify(["Board", "Collaboration"])
+      tags: JSON.stringify(["Board", "Collaboration"]),
+      customFields: JSON.stringify([{ key: "View", value: "Kanban" }])
     }
   });
 
@@ -319,12 +371,37 @@ async function main() {
       priority: TaskPriority.NORMAL,
       assigneeId: leQuan.id,
       reporterId: thanhSon.id,
+      sourceTemplateId: opsTemplate.id,
       estimateHours: 14,
       actualHours: 0,
       progress: 0,
       checklistDone: 0,
       checklistTotal: 5,
-      tags: JSON.stringify(["My Tasks", "Dashboard"])
+      tags: JSON.stringify(["My Tasks", "Dashboard"]),
+      customFields: JSON.stringify([{ key: "Audience", value: "IC" }]),
+      recurring: true,
+      recurringPattern: "WEEKLY:MON"
+    }
+  });
+
+  const task2Subtask = await prisma.task.create({
+    data: {
+      orgId: organization.id,
+      projectId: mvpProject.id,
+      parentTaskId: task2.id,
+      statusId: statusByName["In Progress"].id,
+      title: "Quick filter chip state",
+      description: "Cap nhat selected states, badge counts va clear-all flow cho quick filters.",
+      priority: TaskPriority.NORMAL,
+      assigneeId: leQuan.id,
+      reporterId: thanhSon.id,
+      estimateHours: 4,
+      actualHours: 2,
+      progress: 55,
+      checklistDone: 1,
+      checklistTotal: 2,
+      tags: JSON.stringify(["Subtask", "Filter"]),
+      customFields: JSON.stringify([{ key: "Focus", value: "Quick filters" }])
     }
   });
 
@@ -334,6 +411,24 @@ async function main() {
       { taskId: task3.id, dependsOnTaskId: task1.id },
       { taskId: task4.id, dependsOnTaskId: task2.id },
       { taskId: task4.id, dependsOnTaskId: task3.id }
+    ]
+  });
+
+  await prisma.taskChecklistItem.createMany({
+    data: [
+      { taskId: task1.id, title: "Sidebar layout", isDone: true, orderIndex: 0 },
+      { taskId: task1.id, title: "Topbar actions", isDone: true, orderIndex: 1 },
+      { taskId: task1.id, title: "Responsive shell", isDone: true, orderIndex: 2 },
+      { taskId: task2.id, title: "Search by title/code", isDone: true, orderIndex: 0 },
+      { taskId: task2.id, title: "Priority filters", isDone: true, orderIndex: 1 },
+      { taskId: task2.id, title: "Assignee filters", isDone: true, orderIndex: 2 },
+      { taskId: task2.id, title: "Responsive polish", isDone: false, orderIndex: 3 },
+      { taskId: task3.id, title: "Column summary", isDone: true, orderIndex: 0 },
+      { taskId: task3.id, title: "WIP count", isDone: true, orderIndex: 1 },
+      { taskId: task4.id, title: "Overdue section", isDone: false, orderIndex: 0 },
+      { taskId: task4.id, title: "Focus mode", isDone: false, orderIndex: 1 },
+      { taskId: task2Subtask.id, title: "State handling", isDone: true, orderIndex: 0 },
+      { taskId: task2Subtask.id, title: "Badge sync", isDone: false, orderIndex: 1 }
     ]
   });
 

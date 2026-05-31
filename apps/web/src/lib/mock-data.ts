@@ -65,9 +65,15 @@ export const tasks: Task[] = [
     actualHours: 9,
     progress: 100,
     dependencies: [],
+    customFields: [{ key: "Module", value: "Shell" }],
     checklistDone: 6,
     checklistTotal: 6,
     recurring: false,
+    checklistItems: [
+      { id: "cl-1", title: "Sidebar", isDone: true },
+      { id: "cl-2", title: "Topbar", isDone: true }
+    ],
+    subtasks: [],
     comments: [
       { id: "c1", authorId: "u2", content: "Giữ layout đủ mềm để thêm KPI module ở phase sau.", createdAt: formatISO(addDays(today, -11)) }
     ],
@@ -94,9 +100,18 @@ export const tasks: Task[] = [
     actualHours: 11,
     progress: 68,
     dependencies: ["t1"],
+    customFields: [{ key: "SLA", value: "24h" }],
     checklistDone: 4,
     checklistTotal: 6,
     recurring: false,
+    checklistItems: [
+      { id: "cl-3", title: "Search", isDone: true },
+      { id: "cl-4", title: "Filter chips", isDone: true },
+      { id: "cl-5", title: "Responsive polish", isDone: false }
+    ],
+    subtasks: [
+      { id: "t2-1", code: "TF-102A", title: "Quick filter row", status: "In Progress", progress: 60, assigneeId: "u4" }
+    ],
     comments: [
       { id: "c2", authorId: "u3", content: "@Lê Quân thêm quick filters cho overdue và blocked nhé.", createdAt: formatISO(addDays(today, -2)) },
       { id: "c3", authorId: "u4", content: "Đã có search theo title và task code, đang chỉnh responsive.", createdAt: formatISO(addDays(today, -1)) }
@@ -124,9 +139,15 @@ export const tasks: Task[] = [
     actualHours: 8,
     progress: 84,
     dependencies: ["t1"],
+    customFields: [{ key: "View", value: "Kanban" }],
     checklistDone: 5,
     checklistTotal: 6,
     recurring: false,
+    checklistItems: [
+      { id: "cl-6", title: "WIP counter", isDone: true },
+      { id: "cl-7", title: "Column summary", isDone: true }
+    ],
+    subtasks: [],
     comments: [
       { id: "c4", authorId: "u2", content: "Board column nên show WIP count để nhìn workload.", createdAt: formatISO(addDays(today, -3)) }
     ],
@@ -153,9 +174,15 @@ export const tasks: Task[] = [
     actualHours: 0,
     progress: 0,
     dependencies: ["t2", "t3"],
+    customFields: [{ key: "Audience", value: "Individual contributors" }],
     checklistDone: 0,
     checklistTotal: 5,
     recurring: false,
+    checklistItems: [
+      { id: "cl-8", title: "Overdue section", isDone: false },
+      { id: "cl-9", title: "Focus mode", isDone: false }
+    ],
+    subtasks: [],
     comments: [],
     attachments: [],
     timeLogs: [],
@@ -178,9 +205,17 @@ export const tasks: Task[] = [
     actualHours: 6,
     progress: 35,
     dependencies: [],
+    customFields: [{ key: "Cycle", value: "Quarterly" }],
     checklistDone: 2,
     checklistTotal: 7,
     recurring: true,
+    recurringPattern: "MONTHLY:1",
+    checklistItems: [
+      { id: "cl-10", title: "Target fields", isDone: true },
+      { id: "cl-11", title: "Approval chain", isDone: true },
+      { id: "cl-12", title: "Validation rules", isDone: false }
+    ],
+    subtasks: [],
     comments: [
       { id: "c5", authorId: "u1", content: "Ưu tiên tiếng Việt trước, tiếng Anh bọc bằng dictionary sau.", createdAt: formatISO(addDays(today, -2)) }
     ],
@@ -207,9 +242,16 @@ export const tasks: Task[] = [
     actualHours: 7,
     progress: 73,
     dependencies: [],
+    customFields: [{ key: "Channel", value: "Digest" }],
     checklistDone: 3,
     checklistTotal: 4,
     recurring: true,
+    recurringPattern: "DAILY",
+    checklistItems: [
+      { id: "cl-13", title: "Overdue detection", isDone: true },
+      { id: "cl-14", title: "Digest send", isDone: true }
+    ],
+    subtasks: [],
     comments: [],
     attachments: [],
     timeLogs: [],

@@ -14,6 +14,7 @@ import {
   createProject,
   createReviewCycle,
   createTask,
+  createTaskTemplate,
   runAutomationRuleManually,
   toggleAutomationRule,
   updateProjectDocument,
@@ -21,7 +22,24 @@ import {
   updateNotificationPreference,
   updateUserProfile
 } from "@/lib/repository";
-import type { Priority } from "@/lib/types";
+import type { CustomFieldValue, Priority } from "@/lib/types";
+
+function parseListField(raw: string) {
+  return raw
+    .split(/\r?\n|,/u)
+    .map((item) => item.trim())
+    .filter(Boolean);
+}
+
+function parseCustomFieldsField(raw: string) {
+  return parseListField(raw).map((entry) => {
+    const [key, ...rest] = entry.split(":");
+    return {
+      key: key?.trim() ?? "",
+      value: rest.join(":").trim()
+    } satisfies CustomFieldValue;
+  }).filter((item) => item.key);
+}
 
 export async function loginAction(formData: FormData) {
   const email = String(formData.get("email") ?? "").trim();
@@ -70,8 +88,14 @@ export async function createTaskAction(formData: FormData) {
   const assigneeId = String(formData.get("assigneeId") ?? "").trim();
   const priority = String(formData.get("priority") ?? "Normal").trim() as Priority;
   const estimateHours = Number(formData.get("estimateHours") ?? 0);
+  const parentTaskId = String(formData.get("parentTaskId") ?? "").trim();
+  const templateId = String(formData.get("templateId") ?? "").trim();
+  const tags = parseListField(String(formData.get("tags") ?? ""));
+  const checklistItems = parseListField(String(formData.get("checklistItems") ?? ""));
+  const customFields = parseCustomFieldsField(String(formData.get("customFields") ?? ""));
+  const recurringPattern = String(formData.get("recurringPattern") ?? "").trim();
 
-  if (!projectId || !title || !assigneeId) {
+  if (!projectId || (!title && !templateId) || (!assigneeId && !templateId)) {
     return;
   }
 
@@ -81,13 +105,53 @@ export async function createTaskAction(formData: FormData) {
     description,
     assigneeId,
     priority,
-    estimateHours: Number.isFinite(estimateHours) ? estimateHours : 0
+    estimateHours: Number.isFinite(estimateHours) ? estimateHours : 0,
+    parentTaskId,
+    templateId,
+    tags,
+    checklistItems,
+    customFields,
+    recurringPattern
   });
 
   revalidatePath("/");
   revalidatePath("/projects");
   revalidatePath(`/projects/${projectId}`);
   revalidatePath("/my-tasks");
+}
+
+export async function createTaskTemplateAction(formData: FormData) {
+  const projectId = String(formData.get("projectId") ?? "").trim();
+  const createdById = String(formData.get("createdById") ?? "").trim();
+  const title = String(formData.get("title") ?? "").trim();
+  const description = String(formData.get("description") ?? "").trim();
+  const defaultAssigneeId = String(formData.get("defaultAssigneeId") ?? "").trim();
+  const priority = String(formData.get("priority") ?? "Normal").trim() as Priority;
+  const estimateHours = Number(formData.get("estimateHours") ?? 0);
+  const tags = parseListField(String(formData.get("tags") ?? ""));
+  const checklistItems = parseListField(String(formData.get("checklistItems") ?? ""));
+  const customFields = parseCustomFieldsField(String(formData.get("customFields") ?? ""));
+  const recurringPattern = String(formData.get("recurringPattern") ?? "").trim();
+
+  if (!projectId || !createdById || !title) {
+    return;
+  }
+
+  await createTaskTemplate({
+    projectId,
+    createdById,
+    title,
+    description,
+    defaultAssigneeId,
+    priority,
+    estimateHours: Number.isFinite(estimateHours) ? estimateHours : 0,
+    tags,
+    checklistItems,
+    customFields,
+    recurringPattern
+  });
+
+  revalidatePath(`/projects/${projectId}`);
 }
 
 export async function createProjectDocumentAction(formData: FormData) {

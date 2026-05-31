@@ -1,4 +1,4 @@
-import { createTaskAction } from "@/app/actions";
+import { createTaskAction, createTaskTemplateAction } from "@/app/actions";
 import { notFound } from "next/navigation";
 import { ProjectWorkspace } from "@/components/project-workspace";
 import { Topbar } from "@/components/topbar";
@@ -8,6 +8,7 @@ import {
   getProjectById,
   getProjectDocuments,
   getTaskStatusOptions,
+  getTaskTemplates,
   getTasks,
   getUsers
 } from "@/lib/repository";
@@ -24,10 +25,11 @@ export default async function ProjectDetailPage({
     notFound();
   }
 
-  const [users, projectTasks, projectDocuments, statusOptions, currentUser] = await Promise.all([
+  const [users, projectTasks, projectDocuments, taskTemplates, statusOptions, currentUser] = await Promise.all([
     getUsers(),
     getTasks(project.id),
     getProjectDocuments(project.id),
+    getTaskTemplates(project.id),
     getTaskStatusOptions(project.id),
     getCurrentUser()
   ]);
@@ -66,11 +68,27 @@ export default async function ProjectDetailPage({
           <div className="toolbar">
             <div>
               <div className="section-kicker">Create task</div>
-              <h3 style={{ margin: "8px 0" }}>Thêm task mới vào dự án</h3>
+              <h3 style={{ margin: "8px 0" }}>Thêm task mới hoặc subtask</h3>
             </div>
           </div>
           <form action={createTaskAction} className="project-grid">
             <input type="hidden" name="projectId" value={project.id} />
+            <select className="select" name="templateId" defaultValue="">
+              <option value="">Không dùng template</option>
+              {taskTemplates.map((template) => (
+                <option key={template.id} value={template.id}>
+                  {template.title}
+                </option>
+              ))}
+            </select>
+            <select className="select" name="parentTaskId" defaultValue="">
+              <option value="">Task cấp gốc</option>
+              {projectTasks.filter((task) => !task.parentTaskId).map((task) => (
+                <option key={task.id} value={task.id}>
+                  {task.code} · {task.title}
+                </option>
+              ))}
+            </select>
             <input className="input" name="title" placeholder="Tên task" />
             <input className="input" name="description" placeholder="Mô tả ngắn" />
             <select className="select" name="assigneeId" defaultValue={users[0]?.id}>
@@ -87,8 +105,69 @@ export default async function ProjectDetailPage({
               <option value="Low">Low</option>
             </select>
             <input className="input" type="number" name="estimateHours" placeholder="Estimate giờ" defaultValue={8} />
+            <input className="input" name="tags" placeholder="Tags, phân tách bằng dấu phẩy" />
+            <input className="input" name="recurringPattern" placeholder="Recurring: DAILY / WEEKLY:MON / MONTHLY:1" />
+            <textarea
+              className="input"
+              name="checklistItems"
+              placeholder="Checklist, mỗi dòng một mục"
+              style={{ minHeight: 92, paddingTop: 12 }}
+            />
+            <textarea
+              className="input"
+              name="customFields"
+              placeholder="Custom fields, ví dụ: SLA:24h"
+              style={{ minHeight: 92, paddingTop: 12 }}
+            />
             <button className="button" type="submit">
               Tạo task
+            </button>
+          </form>
+        </Card>
+
+        <Card>
+          <div className="toolbar">
+            <div>
+              <div className="section-kicker">Template library</div>
+              <h3 style={{ margin: "8px 0" }}>Tạo task template cho các luồng lặp lại</h3>
+            </div>
+          </div>
+          <form action={createTaskTemplateAction} className="project-grid">
+            <input type="hidden" name="projectId" value={project.id} />
+            <input type="hidden" name="createdById" value={currentUser.id} />
+            <input className="input" name="title" placeholder="Tên template" />
+            <input className="input" name="description" placeholder="Mô tả ngắn" />
+            <select className="select" name="defaultAssigneeId" defaultValue="">
+              <option value="">Không có assignee mặc định</option>
+              {users.map((user) => (
+                <option key={user.id} value={user.id}>
+                  {user.name} · {user.department}
+                </option>
+              ))}
+            </select>
+            <select className="select" name="priority" defaultValue="Normal">
+              <option value="Urgent">Urgent</option>
+              <option value="High">High</option>
+              <option value="Normal">Normal</option>
+              <option value="Low">Low</option>
+            </select>
+            <input className="input" type="number" name="estimateHours" placeholder="Estimate mặc định" defaultValue={4} />
+            <input className="input" name="tags" placeholder="Tags mặc định" />
+            <input className="input" name="recurringPattern" placeholder="Recurring pattern (optional)" />
+            <textarea
+              className="input"
+              name="checklistItems"
+              placeholder="Checklist blueprint, mỗi dòng một mục"
+              style={{ minHeight: 92, paddingTop: 12 }}
+            />
+            <textarea
+              className="input"
+              name="customFields"
+              placeholder="Custom fields blueprint, ví dụ: Channel:Web"
+              style={{ minHeight: 92, paddingTop: 12 }}
+            />
+            <button className="button" type="submit">
+              Lưu template
             </button>
           </form>
         </Card>
@@ -97,6 +176,7 @@ export default async function ProjectDetailPage({
           project={project}
           tasks={projectTasks}
           documents={projectDocuments}
+          taskTemplates={taskTemplates}
           users={users}
           statusOptions={statusOptions}
           currentUserId={currentUser.id}

@@ -22,7 +22,17 @@ import {
 } from "@prisma/client";
 import { getCurrentUserRecord } from "@/lib/auth";
 import { prisma } from "@/lib/prisma";
-import type { Locale, Priority, Project, ProjectDocument, Task, TaskStatus, User } from "@/lib/types";
+import type {
+  CustomFieldValue,
+  Locale,
+  Priority,
+  Project,
+  ProjectDocument,
+  Task,
+  TaskStatus,
+  TaskTemplate,
+  User
+} from "@/lib/types";
 
 type DashboardData = {
   currentUser: User;
@@ -434,6 +444,33 @@ function safeParseJson<T>(value: string | null | undefined, fallback: T): T {
   } catch {
     return fallback;
   }
+}
+
+function parseCustomFields(value: string | null | undefined) {
+  const pairs = safeParseJson<CustomFieldValue[]>(value, []);
+  return pairs
+    .filter((item) => item && typeof item.key === "string" && typeof item.value === "string")
+    .map((item) => ({
+      key: item.key.trim(),
+      value: item.value.trim()
+    }))
+    .filter((item) => item.key.length > 0);
+}
+
+function serializeCustomFields(fields: CustomFieldValue[]) {
+  return JSON.stringify(
+    fields
+      .map((item) => ({
+        key: item.key.trim(),
+        value: item.value.trim()
+      }))
+      .filter((item) => item.key.length > 0)
+  );
+}
+
+function parseChecklistTemplate(value: string | null | undefined) {
+  const items = safeParseJson<string[]>(value, []);
+  return items.map((item) => item.trim()).filter(Boolean);
 }
 
 function escapeCsvValue(value: string | number) {
@@ -930,10 +967,20 @@ export async function getTasks(projectId?: string) {
         include: { user: { include: { department: true } } },
         orderBy: { createdAt: "asc" }
       },
+      checklistItems: {
+        orderBy: { orderIndex: "asc" }
+      },
       attachments: {
         orderBy: { createdAt: "desc" }
       },
       outgoingDependencies: true,
+      subtasks: {
+        include: {
+          status: true
+        },
+        orderBy: { createdAt: "asc" }
+      },
+      sourceTemplate: true,
       timeLogs: {
         orderBy: { loggedDate: "desc" }
       }
@@ -958,9 +1005,27 @@ export async function getTasks(projectId?: string) {
     actualHours: task.actualHours ?? 0,
     progress: task.progress,
     dependencies: task.outgoingDependencies.map((item) => item.dependsOnTaskId),
-    checklistDone: task.checklistDone,
-    checklistTotal: task.checklistTotal,
+    parentTaskId: task.parentTaskId ?? undefined,
+    recurringPattern: task.recurringPattern ?? undefined,
+    sourceTemplateId: task.sourceTemplateId ?? undefined,
+    sourceTemplateName: task.sourceTemplate?.title ?? undefined,
+    customFields: parseCustomFields(task.customFields),
+    checklistDone: task.checklistItems.filter((item) => item.isDone).length,
+    checklistTotal: task.checklistItems.length,
     recurring: task.recurring,
+    checklistItems: task.checklistItems.map((item) => ({
+      id: item.id,
+      title: item.title,
+      isDone: item.isDone
+    })),
+    subtasks: task.subtasks.map((item) => ({
+      id: item.id,
+      code: item.id.slice(-6).toUpperCase(),
+      title: item.title,
+      status: mapStatus(item.status.name),
+      progress: item.progress,
+      assigneeId: item.assigneeId ?? ""
+    })),
     comments: task.comments.map((comment) => ({
       id: comment.id,
       authorId: comment.userId,
@@ -993,6 +1058,31 @@ export async function getTasks(projectId?: string) {
       }
     ]
   })) satisfies Task[];
+}
+
+export async function getTaskTemplates(projectId: string) {
+  await ensureSeeded();
+
+  const templates = await prisma.taskTemplate.findMany({
+    where: { projectId },
+    orderBy: { createdAt: "desc" }
+  });
+
+  return templates.map((template) => ({
+    id: template.id,
+    projectId: template.projectId,
+    title: template.title,
+    description: template.description ?? "",
+    defaultAssigneeId: template.defaultAssigneeId ?? "",
+    priority: mapPriority(template.priority),
+    estimateHours: template.estimateHours ?? 0,
+    tags: safeParseArray(template.tags),
+    recurringPattern: template.recurringPattern ?? "",
+    checklistItems: parseChecklistTemplate(template.checklistTemplate),
+    customFields: parseCustomFields(template.customFieldTemplate),
+    createdById: template.createdById,
+    createdAt: template.createdAt.toISOString()
+  })) satisfies TaskTemplate[];
 }
 
 export async function getDashboardData(): Promise<DashboardData> {
@@ -1264,6 +1354,12 @@ export async function createTask(input: {
   assigneeId: string;
   priority: Priority;
   estimateHours: number;
+  parentTaskId?: string;
+  tags?: string[];
+  customFields?: CustomFieldValue[];
+  recurringPattern?: string;
+  checklistItems?: string[];
+  templateId?: string;
 }) {
   await ensureSeeded();
 
@@ -1273,7 +1369,14 @@ export async function createTask(input: {
   });
 
   const defaultStatus = project.statuses.find((status) => status.isDefault) ?? project.statuses[0];
-  const assignee = await prisma.user.findUniqueOrThrow({ where: { id: input.assigneeId } });
+  const template = input.templateId
+    ? await prisma.taskTemplate.findUnique({
+        where: { id: input.templateId }
+      })
+    : null;
+
+  const assigneeId = input.assigneeId || template?.defaultAssigneeId || project.ownerId;
+  const assignee = await prisma.user.findUniqueOrThrow({ where: { id: assigneeId } });
 
   const priorityMap: Record<Priority, TaskPriority> = {
     Urgent: "URGENT",
@@ -1282,20 +1385,49 @@ export async function createTask(input: {
     Low: "LOW"
   };
 
+  const tags = input.tags && input.tags.length > 0 ? input.tags : safeParseArray(template?.tags);
+  const customFields =
+    input.customFields && input.customFields.length > 0
+      ? input.customFields
+      : parseCustomFields(template?.customFieldTemplate);
+  const checklistItems =
+    input.checklistItems && input.checklistItems.length > 0
+      ? input.checklistItems
+      : parseChecklistTemplate(template?.checklistTemplate);
+  const recurringPattern = input.recurringPattern || template?.recurringPattern || "";
+  const priority = template ? mapPriority(template.priority) : input.priority;
+  const estimateHours = input.estimateHours > 0 ? input.estimateHours : template?.estimateHours ?? 0;
+  const description = input.description || template?.description || "";
+  const title = input.title || template?.title || "Untitled task";
+
   const createdTask = await prisma.task.create({
     data: {
       orgId: project.orgId,
       projectId: project.id,
+      parentTaskId: input.parentTaskId || null,
       statusId: defaultStatus.id,
-      title: input.title,
-      description: input.description,
+      title,
+      description,
       assigneeId: assignee.id,
       reporterId: project.ownerId,
-      priority: priorityMap[input.priority],
-      estimateHours: input.estimateHours,
+      priority: priorityMap[priority],
+      estimateHours,
+      tags: JSON.stringify(tags),
+      customFields: serializeCustomFields(customFields),
       progress: 0,
       checklistDone: 0,
-      checklistTotal: 0
+      checklistTotal: checklistItems.length,
+      recurring: Boolean(recurringPattern),
+      recurringPattern: recurringPattern || null,
+      sourceTemplateId: template?.id ?? null,
+      checklistItems: checklistItems.length
+        ? {
+            create: checklistItems.map((item, index) => ({
+              title: item,
+              orderIndex: index
+            }))
+          }
+        : undefined
     }
   });
 
@@ -1312,6 +1444,50 @@ export async function createTask(input: {
       entityType: "task",
       entityId: createdTask.id,
       actionUrl: `/projects/${project.id}`
+    }
+  });
+
+  return createdTask.id;
+}
+
+export async function createTaskTemplate(input: {
+  projectId: string;
+  createdById: string;
+  title: string;
+  description: string;
+  defaultAssigneeId?: string;
+  priority: Priority;
+  estimateHours: number;
+  tags: string[];
+  customFields: CustomFieldValue[];
+  recurringPattern?: string;
+  checklistItems: string[];
+}) {
+  await ensureSeeded();
+
+  const project = await prisma.project.findUniqueOrThrow({
+    where: { id: input.projectId }
+  });
+
+  await prisma.taskTemplate.create({
+    data: {
+      orgId: project.orgId,
+      projectId: input.projectId,
+      createdById: input.createdById,
+      defaultAssigneeId: input.defaultAssigneeId || null,
+      title: input.title,
+      description: input.description,
+      priority: {
+        Urgent: "URGENT",
+        High: "HIGH",
+        Normal: "NORMAL",
+        Low: "LOW"
+      }[input.priority] as TaskPriority,
+      estimateHours: input.estimateHours,
+      tags: JSON.stringify(input.tags),
+      customFieldTemplate: serializeCustomFields(input.customFields),
+      checklistTemplate: JSON.stringify(input.checklistItems),
+      recurringPattern: input.recurringPattern || null
     }
   });
 }
@@ -1371,6 +1547,126 @@ export async function updateTaskStatus(taskId: string, statusId: string) {
       }
     });
   }
+}
+
+async function refreshTaskChecklistSummary(taskId: string) {
+  const [doneCount, totalCount] = await Promise.all([
+    prisma.taskChecklistItem.count({
+      where: {
+        taskId,
+        isDone: true
+      }
+    }),
+    prisma.taskChecklistItem.count({
+      where: { taskId }
+    })
+  ]);
+
+  await prisma.task.update({
+    where: { id: taskId },
+    data: {
+      checklistDone: doneCount,
+      checklistTotal: totalCount
+    }
+  });
+}
+
+export async function addTaskChecklistItem(input: {
+  taskId: string;
+  title: string;
+}) {
+  await ensureSeeded();
+
+  const maxOrder = await prisma.taskChecklistItem.aggregate({
+    where: { taskId: input.taskId },
+    _max: { orderIndex: true }
+  });
+
+  await prisma.taskChecklistItem.create({
+    data: {
+      taskId: input.taskId,
+      title: input.title,
+      orderIndex: (maxOrder._max.orderIndex ?? -1) + 1
+    }
+  });
+
+  await refreshTaskChecklistSummary(input.taskId);
+}
+
+export async function toggleTaskChecklistItem(input: {
+  taskId: string;
+  itemId: string;
+}) {
+  await ensureSeeded();
+
+  const item = await prisma.taskChecklistItem.findUniqueOrThrow({
+    where: { id: input.itemId }
+  });
+
+  if (item.taskId !== input.taskId) {
+    throw new Error("Checklist item does not belong to this task.");
+  }
+
+  await prisma.taskChecklistItem.update({
+    where: { id: input.itemId },
+    data: {
+      isDone: !item.isDone
+    }
+  });
+
+  await refreshTaskChecklistSummary(input.taskId);
+}
+
+export async function bulkUpdateTasks(input: {
+  taskIds: string[];
+  statusId?: string;
+  assigneeId?: string;
+  priority?: Priority;
+}) {
+  await ensureSeeded();
+
+  const taskIds = [...new Set(input.taskIds.filter(Boolean))];
+  if (taskIds.length === 0) {
+    return 0;
+  }
+
+  if (input.statusId) {
+    for (const taskId of taskIds) {
+      await updateTaskStatus(taskId, input.statusId);
+    }
+  }
+
+  const data: {
+    assigneeId?: string;
+    priority?: TaskPriority;
+  } = {};
+
+  if (input.assigneeId) {
+    data.assigneeId = input.assigneeId;
+  }
+
+  if (input.priority) {
+    data.priority =
+      {
+        Urgent: "URGENT",
+        High: "HIGH",
+        Normal: "NORMAL",
+        Low: "LOW"
+      }[input.priority] as TaskPriority;
+  }
+
+  if (Object.keys(data).length > 0) {
+    await prisma.task.updateMany({
+      where: {
+        id: {
+          in: taskIds
+        }
+      },
+      data
+    });
+  }
+
+  return taskIds.length;
 }
 
 export async function addTaskComment(input: {
