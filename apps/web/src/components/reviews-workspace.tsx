@@ -4,6 +4,7 @@ import { useMemo, useState } from "react";
 import { acknowledgeReviewAction, createReviewCycleAction } from "@/app/actions";
 import { Card, ProgressBar, SectionTitle } from "@/components/ui";
 import { RadarChart } from "@/components/charts";
+import { BonusCalculator } from "@/components/bonus-calculator";
 import type { User } from "@/lib/types";
 
 type ReviewEntry = {
@@ -29,7 +30,6 @@ export function ReviewsWorkspace(props: Props) {
   const [ratingDraft, setRatingDraft] = useState("4");
   const [achievementsDraft, setAchievementsDraft] = useState("");
   const [nextGoalsDraft, setNextGoalsDraft] = useState("");
-  const [bonusSlider, setBonusSlider] = useState("1.0");
   const [activeTab, setActiveTab] = useState("my-reviews");
 
   const activeEntry = entries.find((e) => e.id === activeEntryId) ?? entries[0];
@@ -57,13 +57,16 @@ export function ReviewsWorkspace(props: Props) {
     setEntries((current) => current.map((e) => e.id === activeEntry.id ? { ...e, status: "SUBMITTED", rating, achievements: achievementsDraft, nextGoals: nextGoalsDraft, reviewScore, performanceScore: perf } : e));
   }
 
-  async function handleBonusSimulate() {
-    if (!activeEntry) return;
-    await fetch("/api/reports/bonus-simulate", {
-      method: "POST", headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ multiplier: Number(bonusSlider) })
-    });
-  }
+  const bonusRows = useMemo(() =>
+    entries.map((e) => ({
+      entryId: e.id,
+      revieweeName: e.reviewee.name,
+      cycleName: e.cycleName,
+      baseSalary: 0,
+      currentBonus: e.bonusAmount,
+      performanceScore: e.performanceScore,
+    })),
+  [entries]);
 
   return (
     <div className="page-grid">
@@ -167,20 +170,7 @@ export function ReviewsWorkspace(props: Props) {
                   )}
 
                   <div className="divider" />
-                  <div className="mini-card">
-                    <SectionTitle>Bonus calculator</SectionTitle>
-                    <div className="row">
-                      <input className="input" type="range" min="0.5" max="2.0" step="0.1" value={bonusSlider}
-                        onChange={(e) => setBonusSlider(e.target.value)} style={{ flex: 1 }} />
-                      <span className="tag">{bonusSlider}x</span>
-                    </div>
-                    <div className="task-meta">
-                      <span>Score {activeEntry.performanceScore}</span>
-                      <span>Bonus x{activeEntry.bonusMultiplier}</span>
-                      <span>Amount {activeEntry.bonusAmount}</span>
-                    </div>
-                    <button type="button" className="ghost-button" onClick={() => void handleBonusSimulate()}>Simulate</button>
-                  </div>
+                  <BonusCalculator rows={bonusRows} />
                 </div>
               )}
             </Card>
