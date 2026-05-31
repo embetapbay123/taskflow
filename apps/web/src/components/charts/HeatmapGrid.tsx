@@ -4,7 +4,7 @@ type Cell = {
   rowLabel: string;
   colLabel: string;
   value: number;
-  color: string;
+  color?: string;
 };
 
 type Props = {
